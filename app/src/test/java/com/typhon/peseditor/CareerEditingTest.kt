@@ -43,7 +43,7 @@ class CareerEditingTest {
         System.arraycopy(bytes, 0, target, offset, minOf(bytes.size, width - 1))
     }
 
-    private fun nativeSave(type: Int = 10, version: Int = 25, playerNames: List<String> = emptyList()): ByteArray {
+    private fun nativeSave(type: Int = 10, version: Int = 80, playerNames: List<String> = emptyList()): ByteArray {
         val teams = 8
         val players = maxOf(30, playerNames.size)
         val teamEnd = 0x50 + teams * NativeFormat.TEAM_STRIDE

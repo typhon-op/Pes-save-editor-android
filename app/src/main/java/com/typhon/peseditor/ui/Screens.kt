@@ -82,13 +82,13 @@ fun HomeScreen(
                 Text("TYPHON", style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 6.sp), color = accent)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "PES 2017 / 2018\nSAVE EDITOR",
+                    "PES 2018\nSAVE EDITOR",
                     style = MaterialTheme.typography.displayLarge.copy(fontSize = 34.sp, lineHeight = 36.sp),
                     color = Cyber.Text
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Xbox 360 Europe · Master League · Become a Legend · Club staff tables",
+                    "Xbox 360 Europe · Master League · Club staff tables",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Cyber.TextMuted
                 )
@@ -105,12 +105,6 @@ fun HomeScreen(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
-                GameCard(
-                    profile = GameProfile.PES2017,
-                    accent = accent,
-                    count = state.saves.count { it.profile?.contains("2017") == true },
-                    modifier = Modifier.weight(1f)
-                )
                 GameCard(
                     profile = GameProfile.PES2018,
                     accent = accent,
@@ -169,7 +163,6 @@ fun HomeScreen(
                 CapabilityRow("Edit payload decrypt / encrypt", true, accent)
                 CapabilityRow("Player attributes, positions, skills", true, accent)
                 CapabilityRow("Master League squad editing", true, accent)
-                CapabilityRow("Become a Legend player editing", true, accent)
                 CapabilityRow("STFS extract + hash chain rebuild", true, accent)
                 CapabilityRow("Career budget / salary offsets", false, accent)
                 CapabilityRow("RSA re-signing of the package", false, accent)
@@ -576,7 +569,7 @@ fun AboutScreen(accent: Color) {
             Text("Lhoucine", style = MaterialTheme.typography.displayLarge.copy(fontSize = 30.sp), color = Cyber.Text)
             Spacer(Modifier.height(10.dp))
             Text(
-                "Ultimate save editor for PES 2017 and PES 2018 on Xbox 360 (Europe). " +
+                "Master League save editor for PES 2018 on Xbox 360 (Europe). " +
                     "Built as a native Android application with a pure-Kotlin save engine.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Cyber.TextMuted
@@ -612,11 +605,10 @@ fun AboutScreen(accent: Color) {
         GlassPanel(Modifier.weight(1f).fillMaxHeight(), accent = accent) {
             SectionHeader("Feature matrix", "Verified against the decoder", accent)
             Spacer(Modifier.height(8.dp))
-            MatrixLine("PES 2017 edit payload", "Supported", accent)
             MatrixLine("PES 2018 edit payload", "Supported", accent)
             MatrixLine("Player attributes (23)", "Supported", accent)
             MatrixLine("Positions / playable roles", "Supported", accent)
-            MatrixLine("41 skills, 7 COM styles", "Supported (27 in 17/18)", accent)
+            MatrixLine("41 skills, 7 COM styles", "Supported (27 in 2018)", accent)
             MatrixLine("Names, shirt names, age", "Supported", accent)
             MatrixLine("Appearance fields", "Supported (verified subset)", accent)
             MatrixLine("Team / club names and squads", "Read + squad editing", accent)

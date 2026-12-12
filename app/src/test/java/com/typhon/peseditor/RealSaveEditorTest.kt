@@ -25,7 +25,6 @@ import java.security.MessageDigest
  *
  * These run against the two Android native-port backups that were supplied for this work:
  *
- *   fixtures/raw/pes2017.zip   PES 2017 · SYSTEM + Master League + Become a Legend
  *   fixtures/raw/pes2018.zip   PES 2018 · SYSTEM + Master League + Become a Legend
  *
  * They are private user data and are not committed, so the tests skip when the archives are
@@ -69,38 +68,6 @@ class RealSaveEditorTest {
 
     // -------------------------------------------------------- real decoding
 
-    @Test
-    fun `pes 2017 decodes real teams and players`() {
-        val backup = import("pes2017.zip")
-        val ml = pkg(backup, NativeSaveType.MASTER_LEAGUE)
-        val save = ml.save
-
-        assertEquals(GameProfile.PES2017, save.game)
-        assertEquals("PES 2017 must decode 498 team records", 498, save.teams.size)
-        assertEquals("ARSENAL FC", save.teams.first().name)
-        assertTrue(
-            "team names are real text",
-            save.teams.any { it.name == "UZBEKISTAN" } && save.teams.any { it.name == "NEW ZEALAND" }
-        )
-
-        // The reported zero-player bug: this table must be found and populated.
-        assertEquals("staff table base", 0xD08D0, save.playerTableOffset)
-        assertEquals("PES 2017 club staff records", 651, save.players.size)
-        assertTrue("named staff", save.namedPlayers().size > 500)
-        assertTrue(
-            "real generated staff names",
-            save.players.any { it.name == "N. GIVELET" }
-        )
-        // The name field really is the bytes at record+0x14, read back from the payload.
-        val first = save.players.first()
-        assertEquals(
-            "name is read from record+0x14",
-            first.name,
-            NativeFormat.decodeName(save.bytes, first.offset + 0x14, 46)
-        )
-        assertEquals("record stride", 632, NativeFormat.PLAYER_STRIDE)
-    }
-
     private fun NativeSave.namedPlayers() = players.filter { it.name.isNotBlank() }
 
     @Test
@@ -120,7 +87,7 @@ class RealSaveEditorTest {
 
     @Test
     fun `system data is recognised and carries no player table`() {
-        val backup = import("pes2017.zip")
+        val backup = import("pes2018.zip")
         val system = pkg(backup, NativeSaveType.SYSTEM)
         assertEquals(NativeSaveType.SYSTEM, system.saveType)
         assertTrue(system.save.teams.isEmpty())
@@ -128,20 +95,8 @@ class RealSaveEditorTest {
     }
 
     @Test
-    fun `become a legend package names its created player`() {
-        val backup = import("pes2018.zip")
-        val bal = pkg(backup, NativeSaveType.BECOME_A_LEGEND)
-        val session = WorkspaceSession(backup, bal)
-        assertNotNull("the BAL package must carry a career description", session.meta)
-        val name = session.meta!!.playerName.orEmpty()
-        assertTrue("the career player must be named: '$name'", name.uppercase().contains("TAVARES"))
-        val offsets = session.balNameOffsets()
-        assertTrue("the career player name must be stored in the payload: $offsets", offsets.isNotEmpty())
-    }
-
-    @Test
-    fun `master league manager record is decoded for both games`() {
-        for (name in listOf("pes2017.zip", "pes2018.zip")) {
+    fun `master league manager record is decoded`() {
+        for (name in listOf("pes2018.zip")) {
             val backup = import(name)
             val ml = WorkspaceSession(backup, pkg(backup, NativeSaveType.MASTER_LEAGUE))
             assertEquals("$name: the ML manager pair", 2, ml.managerRecords.size)
@@ -201,27 +156,11 @@ class RealSaveEditorTest {
     }
 
     @Test
-    fun `pes 2017 player name edit survives export and re-import`() = roundTrip(
-        "pes2017.zip", NativeSaveType.MASTER_LEAGUE
-    ) { session ->
-        val player = session.namedPlayers.first()
-        session.setPlayerName(player.index, "TYPHON CHECK")
-    }
-
-    @Test
     fun `pes 2018 player name edit survives export and re-import`() = roundTrip(
         "pes2018.zip", NativeSaveType.MASTER_LEAGUE
     ) { session ->
         val player = session.namedPlayers.first()
         session.setPlayerName(player.index, "TYPHON CHECK")
-    }
-
-    @Test
-    fun `pes 2017 team name edit survives export and re-import`() = roundTrip(
-        "pes2017.zip", NativeSaveType.MASTER_LEAGUE
-    ) { session ->
-        val team = session.teams.first()
-        session.setTeamName(team.index, "TYPHON FC")
     }
 
     @Test
@@ -241,7 +180,7 @@ class RealSaveEditorTest {
 
     @Test
     fun `undo restores the original value exactly`() {
-        val backup = import("pes2017.zip")
+        val backup = import("pes2018.zip")
         val target = pkg(backup, NativeSaveType.MASTER_LEAGUE)
         val session = WorkspaceSession(backup, target)
         val player = session.namedPlayers.first()
@@ -268,7 +207,7 @@ class RealSaveEditorTest {
 
     @Test
     fun `diff reports the edited field and its real offset`() {
-        val backup = import("pes2017.zip")
+        val backup = import("pes2018.zip")
         val target = pkg(backup, NativeSaveType.MASTER_LEAGUE)
         val session = WorkspaceSession(backup, target)
         val team = session.teams.first()
@@ -284,14 +223,6 @@ class RealSaveEditorTest {
     // ------------------------------------------------- table specification
 
     @Test
-    fun `pes 2017 keeps one main financial value`() {
-        val rows = WorkspaceTableSpec.financeRowsFor(GameProfile.PES2017)
-        assertEquals(1, rows.size)
-        assertFalse("PES 2017 must not show a transfer budget", rows.any { it.contains("transfer") })
-        assertFalse("PES 2017 must not show a salary budget", rows.any { it.contains("salary") })
-    }
-
-    @Test
     fun `pes 2018 keeps transfer and salary budgets separate`() {
         val rows = WorkspaceTableSpec.financeRowsFor(GameProfile.PES2018)
         assertTrue(rows.contains("ml.transfer"))
@@ -304,26 +235,21 @@ class RealSaveEditorTest {
     fun `every required editing section and row exists`() {
         assertTrue(WorkspaceTableSpec.sections.size >= 12)
         val all = WorkspaceTableSpec.masterLeagueRowsPes2018 +
-            WorkspaceTableSpec.masterLeagueRows +
             WorkspaceTableSpec.followersRows +
-            WorkspaceTableSpec.legendRows +
-            WorkspaceTableSpec.trainingRows +
             WorkspaceTableSpec.attributeRows
         listOf(
             "ml.manager", "ml.followers", "ml.transfer", "ml.salary",
-            "bal.player", "bal.shooting", "bal.skill.training", "bal.manager.trust",
-            "bal.weak.foot.accuracy", "bal.injury.resistance",
             "attr.shooting", "attr.stamina"
         ).forEach { id -> assertTrue("missing row $id", all.contains(id)) }
     }
 
     @Test
     fun `unverified rows are never editable`() {
-        val backup = import("pes2017.zip")
+        val backup = import("pes2018.zip")
         val target = pkg(backup, NativeSaveType.MASTER_LEAGUE)
         val session = WorkspaceSession(backup, target)
         // Finance, Followers and attribute fields have no verified byte range.
-        listOf("ml.transfer", "ml.salary", "ml.followers", "attr.shooting", "bal.form").forEach { id ->
+        listOf("ml.transfer", "ml.salary", "ml.followers", "attr.shooting", "ml.balance").forEach { id ->
             assertEquals("$id", com.typhon.peseditor.save.FieldStatus.NOT_VERIFIED, session.statusFor(id))
         }
         assertEquals(

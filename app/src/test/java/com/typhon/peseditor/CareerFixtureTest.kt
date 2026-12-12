@@ -19,8 +19,8 @@ import java.io.File
 /**
  * Career-layer tests against the two real backups supplied for this work.
  *
- * They skip when `fixtures/raw/pes2017.zip` / `pes2018.zip` are absent (they are private user
- * data and never committed). When present they exercise the real 11-12 MB payloads: the
+ * They skip when `fixtures/raw/pes2018.zip` is absent (it is private user data and never
+ * committed). When present they exercise the real 11-12 MB payloads: the
  * package description, a controlled calibration on the real bytes, and a full
  * edit -> rebuild -> verify cycle that must leave every neighbour untouched.
  */
@@ -49,7 +49,7 @@ class CareerFixtureTest {
 
     @Test
     fun `master league package description matches the real career`() {
-        for (name in listOf("pes2017.zip", "pes2018.zip")) {
+        for (name in listOf("pes2018.zip")) {
             val packages = backup(name)
             val ml = packages.firstOrNull { it.saveType == NativeSaveType.MASTER_LEAGUE }
             assertNotNull("$name must contain a Master League package", ml)
@@ -66,22 +66,8 @@ class CareerFixtureTest {
     }
 
     @Test
-    fun `become a legend package description names the career player`() {
-        for (name in listOf("pes2017.zip", "pes2018.zip")) {
-            val packages = backup(name)
-            val bal = packages.firstOrNull { it.saveType == NativeSaveType.BECOME_A_LEGEND }
-            assertNotNull("$name must contain a Become a Legend package", bal)
-            val meta = CareerMetadata.parse(bal!!.infBytes)
-            assertNotNull("$name: data.inf must be readable", meta)
-            assertEquals("Become a Legend", meta!!.title)
-            assertNotNull("$name: the career player should be named", meta.playerName)
-            assertNotNull("$name: the career club should be named", meta.club)
-        }
-    }
-
-    @Test
     fun `calibration and career export work on a real payload`() {
-        for (name in listOf("pes2017.zip", "pes2018.zip")) {
+        for (name in listOf("pes2018.zip")) {
             val packages = backup(name)
             val ml = packages.first { it.saveType == NativeSaveType.MASTER_LEAGUE }
             val baseline = ml.bytes

@@ -23,8 +23,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * Master League Followers, tested independently for PES 2017 and PES 2018 on the two real
- * backups supplied for this work.
+ * Master League Followers, tested on the real PES 2018 backup supplied for this work.
  *
  * The offset is *not* hard-coded: it is produced the way the calibration workbench produces it
  * (a controlled baseline/changed diff) and then exercised end to end. What these tests prove is
@@ -107,9 +106,6 @@ class CareerFollowersTest {
     }
 
     @Test
-    fun `pes 2017 master league followers round trip`() = followersRoundTrip("pes2017.zip")
-
-    @Test
     fun `pes 2018 master league followers round trip`() = followersRoundTrip("pes2018.zip")
 
     private fun followersRoundTrip(zipName: String) {
@@ -118,10 +114,7 @@ class CareerFollowersTest {
         val originalBytes = pkg.bytes.copyOf()
 
         // 1. Package detection: the game must be identified from the payload itself.
-        assertEquals(
-            if (zipName.contains("2017")) "PES 2017" else "PES 2018",
-            pkg.save.header.gameLabel
-        )
+        assertEquals("PES 2018", pkg.save.header.gameLabel)
 
         // 2. Field identification through the controlled-comparison engine.
         val field = calibratedFollowersField(pkg)

@@ -141,7 +141,7 @@ class SessionRoundTripTest {
 
     @Test
     fun `reverted edits restore the original record`() {
-        val profile = GameProfile.PES2017
+        val profile = GameProfile.PES2018
         val original = encrypt(profile, data(profile))
         val session = EditSession(SaveDetector.load(original, "EDIT00000000"))
         val player = session.database.players[7]

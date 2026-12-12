@@ -3,18 +3,10 @@ package com.typhon.peseditor.save
 import com.typhon.peseditor.pes.GameProfile
 
 /**
- * One career-mode workspace identity.
- *
- * There are exactly four, and they never share data: PES 2017 Master League, PES 2017
- * Become a Legend, PES 2018 Master League and PES 2018 Become a Legend. A package always
- * lands in its own slot, so importing a Master League save can never populate the Become a
- * Legend tables and vice versa.
+ * The one career-mode workspace this editor holds: PES 2018 Master League.
  */
 enum class CareerSlotId(val game: GameProfile, val mode: CareerMode) {
-    PES2017_MASTER_LEAGUE(GameProfile.PES2017, CareerMode.MASTER_LEAGUE),
-    PES2017_BECOME_A_LEGEND(GameProfile.PES2017, CareerMode.BECOME_A_LEGEND),
-    PES2018_MASTER_LEAGUE(GameProfile.PES2018, CareerMode.MASTER_LEAGUE),
-    PES2018_BECOME_A_LEGEND(GameProfile.PES2018, CareerMode.BECOME_A_LEGEND);
+    PES2018_MASTER_LEAGUE(GameProfile.PES2018, CareerMode.MASTER_LEAGUE);
 
     val modeLabel: String get() = mode.label
 
@@ -84,23 +76,14 @@ class CareerSlot(
     val league: String get() = careerMeta?.league.orEmpty()
     val seasonDate: String get() = careerMeta?.seasonDate.orEmpty()
 
-    /** The created Become a Legend player, if the payload names one. */
-    val legendPlayer: NativePlayer? get() = if (mode == CareerMode.BECOME_A_LEGEND) workspace.balPlayer() else null
-
-    /** Decoded text of the created player from the package description. */
-    val legendName: String
-        get() = when (mode) {
-            CareerMode.BECOME_A_LEGEND -> (legendPlayer?.name ?: careerMeta?.playerName.orEmpty())
-            else -> ""
-        }
 }
 
 /**
- * The four independent career workspaces.
+ * The single career workspace.
  *
- * Loading a backup registers each of its Master League and Become a Legend packages in the
- * matching slot; a slot holds its own package, its own decoded tables, its own edits, its own
- * undo stack and its own selection. Nothing is shared across slots.
+ * Loading a backup registers its PES 2018 Master League package in the one slot; the slot
+ * holds its own package, its own decoded tables, its own edits, its own undo stack and its
+ * own selection. A Become a Legend package is not a career package for this editor.
  */
 class CareerWorkspaces {
 

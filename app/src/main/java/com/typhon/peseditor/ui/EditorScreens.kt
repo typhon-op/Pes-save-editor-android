@@ -334,7 +334,7 @@ private fun PositionsTab(player: PlayerRecord, accent: Color) {
     Text("PLAYING STYLE", style = MaterialTheme.typography.labelSmall, color = Cyber.TextFaint)
     Spacer(Modifier.height(4.dp))
     Column {
-        PlayingStyles.pes2017_18.forEachIndexed { index, label ->
+        PlayingStyles.pes2018.forEachIndexed { index, label ->
             ToggleRow(label, player.get(F.PLAY_STYLE) == index, true, accent) {
                 player.set(F.PLAY_STYLE, if (player.get(F.PLAY_STYLE) == index) 0 else index)
             }
@@ -366,7 +366,7 @@ private fun SkillsTab(player: PlayerRecord, accent: Color) {
             }
             Spacer(Modifier.height(14.dp))
             Text(
-                "PES 2017/2018 encode 27 skill bits and 7 COM bits per player. Skills outside that set are shown disabled instead of being silently dropped.",
+                "PES 2018 encodes 27 skill bits and 7 COM bits per player. Skills outside that set are shown disabled instead of being silently dropped.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Cyber.TextMuted
             )

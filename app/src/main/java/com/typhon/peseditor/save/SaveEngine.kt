@@ -3,7 +3,6 @@ package com.typhon.peseditor.save
 import com.typhon.peseditor.crypto.PesCrypt
 import com.typhon.peseditor.crypto.PesSave
 import com.typhon.peseditor.pes.GameProfile
-import com.typhon.peseditor.pes.Pes2017Layout
 import com.typhon.peseditor.pes.Pes2018Layout
 import com.typhon.peseditor.pes.PlayerLayout
 import com.typhon.peseditor.pes.PlayerRecord
@@ -112,14 +111,14 @@ object SaveDetector {
         val candidates = decrypt(payload)
         if (candidates.isEmpty()) {
             throw SaveException(
-                "This file is not a readable PES 2017/2018 save. The header could not be decrypted " +
+                "This file is not a readable PES 2018 save. The header could not be decrypted " +
                     "with either game key."
             )
         }
         val best = candidates.first()
         if (best.confidence < 55) {
             throw SaveException(
-                "Decryption succeeded but the content does not match a PES 2017/2018 edit payload " +
+                "Decryption succeeded but the content does not match a PES 2018 edit payload " +
                     "(${best.confidence}% confidence). It may be a career or system save that uses a " +
                     "different internal layout."
             )
@@ -160,7 +159,7 @@ data class LoadedSave(
 
 /** Parsed player/team database over a decrypted data block. */
 class PesDatabase(val profile: GameProfile, val data: ByteArray) {
-    val layout: PlayerLayout = if (profile == GameProfile.PES2017) Pes2017Layout else Pes2018Layout
+    val layout: PlayerLayout = Pes2018Layout
     val playerCount: Int = readLe16(data, profile.playerCountOffset)
     val teamCount: Int = readLe16(data, profile.teamCountOffset)
     val players: List<PlayerRecord>

@@ -87,12 +87,11 @@ fun MasterLeagueWorkspace(state: EditorState, accent: Color, onExport: () -> Uni
             )
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ChipRow(
-                    options = listOf(GameProfile.PES2017, GameProfile.PES2018),
-                    selected = game ?: GameProfile.PES2017,
-                    label = { it.displayName },
-                    accent = accent
-                ) { state.selectGame(it) }
+                Text(
+                    game?.displayName ?: GameProfile.PES2018.displayName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = accent
+                )
                 Spacer(Modifier.weight(1f))
                 Text(
                     slot?.let { "${it.workspace.namedCount} players · ${it.workspace.teams.size} teams · ${it.workspace.changedCount} edited" }
@@ -137,7 +136,7 @@ private fun ClubTab(state: EditorState, slot: CareerSlot?, accent: Color) {
             if (slot == null) {
                 EmptyWorkspaceNote(
                     "No Master League package loaded",
-                    "Import a PES 2017 or PES 2018 Master League save. Only a Master League package " +
+                    "Import a PES 2018 Master League save. Only a Master League package " +
                         "populates this workspace.",
                     accent
                 )
@@ -234,28 +233,19 @@ private fun FinanceTab(state: EditorState, slot: CareerSlot?, accent: Color) {
         GlassPanel(Modifier.fillMaxWidth(), accent = accent) {
             SectionHeader(
                 "Financial information",
-                when (game) {
-                    GameProfile.PES2017 -> "PES 2017 · one main club balance, no transfer/salary split"
-                    GameProfile.PES2018 -> "PES 2018 · Transfer Budget and Salary Budget are separate"
-                    null -> "Load a package to identify the game"
-                },
+                game?.let { "PES 2018 · Transfer Budget and Salary Budget are separate" }
+                    ?: "Load a package to identify the game",
                 accent
             )
             Spacer(Modifier.height(6.dp))
-            if (game == GameProfile.PES2018 || game == null) {
-                FieldRowView(financeRow("ml.transfer", "Transfer Budget", status), accent) { }
-                FieldRowView(financeRow("ml.salary", "Salary Budget", status), accent) { }
-            }
-            if (game == GameProfile.PES2017 || game == null) {
-                FieldRowView(financeRow("ml.balance2017", "Main financial balance / budget", status), accent) { }
-            }
+            FieldRowView(financeRow("ml.transfer", "Transfer Budget", status), accent) { }
+            FieldRowView(financeRow("ml.salary", "Salary Budget", status), accent) { }
             FieldRowView(financeRow("ml.followers", "Followers", status), accent) { }
             Spacer(Modifier.height(6.dp))
             Text(
                 "No byte range behind these values has been established from the supplied backups, so " +
-                    "they are listed with their real status and no control. PES 2017 never shows a " +
-                    "transfer or salary budget here, and PES 2018 never merges the two budgets into one " +
-                    "value. A club account balance row is omitted for PES 2018 because it is not " +
+                    "they are listed with their real status and no control. PES 2018 never merges the two " +
+                    "budgets into one value, and a club account balance row is omitted because it is not " +
                     "independently verified yet.",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
                 color = Cyber.TextFaint
@@ -310,8 +300,8 @@ private fun TeamsTab(state: EditorState, slot: CareerSlot?, accent: Color) {
             if (slot == null) {
                 EmptyWorkspaceNote(
                     "Team table not loaded",
-                    "Import a Master League package: its 498 (PES 2017) or 503 (PES 2018) team records " +
-                        "appear here. Become a Legend packages never fill this table.",
+                    "Import a PES 2018 Master League package: its 503 team records appear here. " +
+                        "Become a Legend packages never fill this table.",
                     accent
                 )
                 return@GlassPanel

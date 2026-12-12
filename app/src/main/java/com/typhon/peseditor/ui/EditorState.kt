@@ -46,7 +46,6 @@ import java.io.File
 enum class Screen(val label: String, val glyph: String) {
     HOME("Home", "H"),
     MASTER_LEAGUE("Master League", "ML"),
-    LEGEND("Become a Legend", "BAL"),
     SAVE_MANAGER("Save Manager", "SV"),
     COMPARE("Comparison", "CMP"),
     EXPORT("Export / Validation", "EX"),
@@ -76,11 +75,9 @@ class EditorState(
     var selectedPlayerIndex by mutableStateOf(-1)
     var selectedTeamIndex by mutableStateOf(-1)
 
-    // ------------------------------------------------------- career workspaces
+    // ------------------------------------------------------- career workspace
     //
-    // Four independent slots: PES 2017/2018 x Master League/Become a Legend. A package always
-    // lands in its own slot and the career pages swap the whole data set instead of filtering
-    // one mixed table, so Master League never sees Become a Legend records and vice versa.
+    // One slot: PES 2018 Master League. Only a Master League package fills it.
 
     private val workspaces = CareerWorkspaces()
     var activeSlot by mutableStateOf<CareerSlot?>(null)
@@ -92,25 +89,14 @@ class EditorState(
     val slotML: CareerSlot?
         get() = workspaces.slot(CareerSlotId.forGame(careerGame, CareerMode.MASTER_LEAGUE))
 
-    val slotBAL: CareerSlot?
-        get() = workspaces.slot(CareerSlotId.forGame(careerGame, CareerMode.BECOME_A_LEGEND))
-
     val loadedSlots: List<CareerSlot> get() = workspaces.contents
 
     fun slotFor(id: CareerSlotId?): CareerSlot? = workspaces.slot(id)
 
-    /** Switches the career page's game without touching the other slot's data. */
-    fun selectGame(game: GameProfile) {
-        careerGame = game
-        val mode = if (screen == Screen.LEGEND) CareerMode.BECOME_A_LEGEND else CareerMode.MASTER_LEAGUE
-        activateCareer(CareerSlotId.forGame(game, mode))
-    }
-
-    /** Opens one career mode and restores exactly that mode's own data and selection. */
+    /** Opens the Master League workspace and restores its own data and selection. */
     fun openCareer(target: Screen) {
         screen = target
-        val mode = if (target == Screen.LEGEND) CareerMode.BECOME_A_LEGEND else CareerMode.MASTER_LEAGUE
-        activateCareer(CareerSlotId.forGame(careerGame, mode))
+        activateCareer(CareerSlotId.forGame(careerGame, CareerMode.MASTER_LEAGUE))
     }
 
     private fun saveActiveSlotState() {
@@ -279,11 +265,7 @@ class EditorState(
                     val primaryId = CareerSlotId.of(primary.game, CareerMode.forSaveType(primary.saveType))
                     primaryId?.let { careerGame = it.game }
                     activateCareer(primaryId)
-                    screen = when (primaryId?.mode) {
-                        CareerMode.MASTER_LEAGUE -> Screen.MASTER_LEAGUE
-                        CareerMode.BECOME_A_LEGEND -> Screen.LEGEND
-                        else -> Screen.EXPORT
-                    }
+                    screen = if (primaryId != null) Screen.MASTER_LEAGUE else Screen.EXPORT
                     refreshLists()
                     store.log(
                         "Imported ${file.name}: " + loaded.joinToString { "${it.label} " +
@@ -332,7 +314,7 @@ class EditorState(
         }
         careerGame = id.game
         activateCareer(id)
-        screen = if (id.mode == CareerMode.MASTER_LEAGUE) Screen.MASTER_LEAGUE else Screen.LEGEND
+        screen = Screen.MASTER_LEAGUE
         banner = "Opened ${pkg.label()}"
     }
 

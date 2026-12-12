@@ -100,7 +100,6 @@ object NativeFormat {
 
     /** Declared sizes seen in the retail saves, used as a second version fingerprint. */
     private val DECLARED_BY_VERSION = mapOf(
-        25 to 0xEC19EC,
         80 to 0xF52320,
         81 to 0xF52320
     )
@@ -145,7 +144,7 @@ object NativeFormat {
         val version = readLe32(data, VERSION_OFFSET).toInt()
         val game = gameFor(version)
             ?: return NativeProbe.Reject(
-                "version marker $version is not a known PES 2017 (25) or PES 2018 (67/80/81) marker"
+                "version marker $version is not a PES 2018 marker (67/80/81); PES 2017 saves are not supported"
             )
 
         val typeCode = readLe32(data, TYPE_OFFSET).toInt()
@@ -171,7 +170,6 @@ object NativeFormat {
     }
 
     fun gameFor(version: Int): GameProfile? = when (version) {
-        25 -> GameProfile.PES2017
         67, 80, 81 -> GameProfile.PES2018
         else -> null
     }

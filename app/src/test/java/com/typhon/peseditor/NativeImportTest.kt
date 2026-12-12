@@ -39,7 +39,7 @@ class NativeImportTest {
 
     private fun nativeSave(
         type: Int = 10,
-        version: Int = 25,
+        version: Int = 80,
         teams: Int = 8,
         players: Int = 30
     ): ByteArray {
@@ -108,13 +108,13 @@ class NativeImportTest {
     fun `native header is recognised by structure`() {
         val save = NativeSaveCore.parse(nativeSave())
         assertEquals(NativeSaveType.MASTER_LEAGUE, save.saveType)
-        assertEquals("PES 2017", save.game?.displayName)
+        assertEquals("PES 2018", save.game?.displayName)
         assertEquals(8, save.teams.size)
         assertEquals("TEAM 1", save.teams[0].name)
         assertEquals("T1", save.teams[0].shortName)
         assertEquals(30, save.players.size)
         assertEquals("PLAYER 1", save.players[0].name)
-        assertTrue(save.notes.any { it.contains("version marker 25") })
+        assertTrue(save.notes.any { it.contains("version marker 80") })
     }
 
     @Test
@@ -154,7 +154,7 @@ class NativeImportTest {
         assertEquals(1, backup.packages.size)
         val pkg = backup.primary()
         assertEquals(NativeSaveType.MASTER_LEAGUE, pkg.saveType)
-        assertEquals("PES 2017", pkg.game?.displayName)
+        assertEquals("PES 2018", pkg.game?.displayName)
         assertEquals(8, pkg.save.teams.size)
         assertEquals("TEAM 1", pkg.save.teams[0].name)
         assertTrue(backup.diagnostics.any { it.status.name == "ACCEPTED" && it.path.endsWith("data.bin") })
@@ -162,7 +162,7 @@ class NativeImportTest {
 
     @Test
     fun `nested directories and several packages are found`() {
-        val other = nativeSave(type = 16, version = 25, teams = 8, players = 0)
+        val other = nativeSave(type = 16, version = 67, teams = 8, players = 0)
         val archive = zip(
             "outer/deep/saves/ML00000000/data.bin" to nativeSave(),
             "outer/deep/saves/SYSTEM00000000/data.bin" to other,

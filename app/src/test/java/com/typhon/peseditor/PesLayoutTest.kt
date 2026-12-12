@@ -2,7 +2,6 @@ package com.typhon.peseditor
 
 import com.typhon.peseditor.pes.F
 import com.typhon.peseditor.pes.GameProfile
-import com.typhon.peseditor.pes.Pes2017Layout
 import com.typhon.peseditor.pes.Pes2018Layout
 import com.typhon.peseditor.pes.PlayerLayout
 import org.junit.Assert.assertEquals
@@ -35,8 +34,7 @@ class PesLayoutTest {
         return out.toString()
     }
 
-    private fun layoutOf(profile: GameProfile): PlayerLayout =
-        if (profile == GameProfile.PES2017) Pes2017Layout else Pes2018Layout
+    private fun layoutOf(profile: GameProfile): PlayerLayout = Pes2018Layout
 
     private fun verify(profile: GameProfile, dataName: String, expectedName: String) {
         val data = resource(dataName)
@@ -77,27 +75,19 @@ class PesLayoutTest {
     }
 
     @Test
-    fun `PES 2017 records match the reference decoder`() {
-        verify(GameProfile.PES2017, "pes17_data.bin", "pes17_expected.txt")
-    }
-
-    @Test
     fun `PES 2018 records match the reference decoder`() {
         verify(GameProfile.PES2018, "pes18_data.bin", "pes18_expected.txt")
     }
 
     @Test
     fun `record stride is the real 188 byte geometry`() {
-        assertEquals(188, GameProfile.PES2017.recordStride)
         assertEquals(188, GameProfile.PES2018.recordStride)
-        assertEquals(0x3C3E58 - 0x78, 21000 * 188)
         assertEquals(0x3C3E5C - 0x7C, 21000 * 188)
     }
 
     @Test
     fun `write is byte-identical when nothing changed`() {
         for ((profile, name) in listOf(
-            GameProfile.PES2017 to "pes17_data.bin",
             GameProfile.PES2018 to "pes18_data.bin"
         )) {
             val data = resource(name)

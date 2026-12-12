@@ -200,7 +200,7 @@ private fun WorkspaceLine(state: EditorState, slot: CareerSlot, accent: Color) {
             .clickable {
                 state.careerGame = slot.game
                 state.activateCareer(slot.id)
-                state.screen = if (slot.isMasterLeague) Screen.MASTER_LEAGUE else Screen.LEGEND
+                state.screen = Screen.MASTER_LEAGUE
             }
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically

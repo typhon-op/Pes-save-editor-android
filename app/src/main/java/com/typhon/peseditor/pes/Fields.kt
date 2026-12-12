@@ -127,14 +127,14 @@ object Positions {
 }
 
 object PlayingStyles {
-    val pes2017_18 = listOf(
+    val pes2018 = listOf(
         "Goal Poacher", "Dummy Runner", "Fox in the Box", "Target Man", "Creative Playmaker",
         "Prolific Winger", "Roaming Flank", "Cross Specialist", "Classic No. 10",
         "Orchestrator", "Box-to-Box", "The Destroyer", "Anchorman", "Defensive Full-back",
         "Offensive Full-back", "Build-up", "Defensive Goalkeeper", "Offensive Goalkeeper"
     )
 
-    fun label(index: Int): String = pes2017_18.getOrElse(index) { "Style $index" }
+    fun label(index: Int): String = pes2018.getOrElse(index) { "Style $index" }
 }
 
 object Skills {

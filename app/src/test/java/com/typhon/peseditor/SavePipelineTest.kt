@@ -108,7 +108,7 @@ class SavePipelineTest {
         val data = syntheticData(GameProfile.PES2018, 21000, 2)
         val encrypted = syntheticSave(GameProfile.PES2018, data)
         val result = runCatching {
-            PesCrypt.decrypt(encrypted, PesKeys.PES17, GameProfile.PES2017.headerSize)
+            PesCrypt.decrypt(encrypted, PesKeys.PES17, GameProfile.PES2018.headerSize)
         }
         if (result.isSuccess) {
             val candidates = SaveDetector.decrypt(encrypted)
@@ -155,7 +155,7 @@ class SavePipelineTest {
 
     @Test
     fun `field bounds are clamped`() {
-        val profile = GameProfile.PES2017
+        val profile = GameProfile.PES2018
         val db = PesDatabase(profile, syntheticData(profile, 21000, 1))
         val p = db.players[0]
         p.set(F.SPEED, 500)

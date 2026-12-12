@@ -71,7 +71,6 @@ fun TyphonRoot(
                                     state.openFile(entry.file)
                                 }
                                 Screen.MASTER_LEAGUE -> MasterLeagueWorkspace(state, state.accent.color, onExport)
-                                Screen.LEGEND -> BecomeALegendWorkspace(state, state.accent.color, onExport)
                                 Screen.EXPORT -> ExportWorkspace(state, state.accent.color, onExport)
                                 Screen.SAVE_MANAGER -> SaveManagerScreen(state, state.accent.color, onImport, onExport)
                                 Screen.COMPARE -> CompareScreen(state, state.accent.color)
@@ -167,7 +166,6 @@ private fun NavRail(state: EditorState, accent: Color) {
         RailItem(state, Screen.HOME, accent) { state.screen = it }
         RailCaption("CAREER EDITOR")
         RailItem(state, Screen.MASTER_LEAGUE, accent, indent = true) { state.openCareer(Screen.MASTER_LEAGUE) }
-        RailItem(state, Screen.LEGEND, accent, indent = true) { state.openCareer(Screen.LEGEND) }
         Spacer(Modifier.height(8.dp))
         RailItem(state, Screen.SAVE_MANAGER, accent) { state.screen = it }
         RailItem(state, Screen.COMPARE, accent) { state.screen = it }
@@ -250,7 +248,7 @@ private fun TopBar(state: EditorState, accent: Color, onImport: () -> Unit, onEx
                 .padding(horizontal = 10.dp, vertical = 3.dp)
         ) {
             Text(
-                "PES 2017 / 2018 · XBOX 360 EU",
+                "PES 2018 · XBOX 360 EU",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
                 color = Cyber.TextMuted
             )

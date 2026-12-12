@@ -76,9 +76,9 @@ class Change(val label: String, val fieldId: String, val oldText: String, val ne
  * The editing session over one imported native-port package.
  *
  * All edits mutate the parsed [NativeSave] model (team name, short name, player name), which
- * is exactly the set of fields whose binary layout was verified on the supplied PES 2017 and
- * PES 2018 Android-port backups. Everything else is reported with an honest status instead
- * of an editable control.
+ * is exactly the set of fields whose binary layout was verified on the supplied PES 2018
+ * Android-port backups. Everything else is reported with an honest status instead of an
+ * editable control.
  */
 class WorkspaceSession(val backup: NativeBackup, val pkg: NativePackage) {
 
@@ -101,11 +101,11 @@ class WorkspaceSession(val backup: NativeBackup, val pkg: NativePackage) {
     /**
      * The Master League manager record.
      *
-     * Evidence: the supplied PES 2017 and PES 2018 Master League backups carry two extra
-     * named records at the very end of the player table, holding the same user-entered text
-     * ("hassan"). The Become a Legend backups of both games have those same two records
-     * unnamed, so the pair is Master-League-only. Both records share one string field at
-     * record+0x14 (46 bytes), the same verified field every player name uses.
+     * Evidence: the supplied PES 2018 Master League backup carries two extra named records
+     * at the very end of the player table, holding the same user-entered text ("hassan"). The
+     * Become a Legend backup of the same game has those two records unnamed, so the pair is
+     * Master-League-only. Both records share one string field at record+0x14 (46 bytes), the
+     * same verified field every player name uses.
      */
     val managerRecords: List<NativePlayer> by lazy {
         if (mode != CareerMode.MASTER_LEAGUE) return@lazy emptyList<NativePlayer>()
@@ -294,54 +294,6 @@ class WorkspaceSession(val backup: NativeBackup, val pkg: NativePackage) {
         return sb.toString().trimEnd()
     }
 
-    /** Finds the created Become a Legend player in the player name table, if it is stored. */
-    fun balPlayer(): NativePlayer? {
-        val wanted = meta?.playerName?.trim().orEmpty()
-        if (wanted.isBlank()) return null
-        val upper = wanted.uppercase()
-        players.firstOrNull { it.name.uppercase() == upper }?.let { return it }
-        val surname = upper.split(' ', '.').lastOrNull { it.length > 3 } ?: return null
-        return players.firstOrNull { it.name.uppercase().contains(surname) }
-    }
-
-    /**
-     * Payload offsets where the career player's name text is stored verbatim.
-     *
-     * A created Become a Legend player is not always part of the player record table (the
-     * name table holds generated players and the Master League manager pair), so the decoded
-     * name from the package description is also located in the career block itself. Nothing
-     * is written at these offsets: they are reported as evidence, not as an editable field.
-     */
-    fun balNameOffsets(): List<Int> {
-        val wanted = meta?.playerName?.trim().orEmpty()
-        if (wanted.isEmpty()) return emptyList()
-        val needles = listOf(wanted.toByteArray(Charsets.UTF_8), wanted.toByteArray(Charsets.ISO_8859_1))
-            .distinctBy { it.toList() }
-            .filter { it.isNotEmpty() }
-        val hay = pkg.bytes
-        val found = ArrayList<Int>()
-        for (needle in needles) {
-            var i = 0
-            while (i <= hay.size - needle.size) {
-                var ok = true
-                for (j in needle.indices) {
-                    if (hay[i + j] != needle[j]) {
-                        ok = false
-                        break
-                    }
-                }
-                if (ok) {
-                    if (!found.contains(i)) found.add(i)
-                    i += needle.size
-                } else {
-                    i++
-                }
-                if (found.size >= 8) break
-            }
-        }
-        return found.sorted()
-    }
-
     fun searchPlayers(query: String): List<NativePlayer> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return namedPlayers
@@ -358,7 +310,6 @@ class WorkspaceSession(val backup: NativeBackup, val pkg: NativePackage) {
     fun statusFor(fieldId: String): FieldStatus = when {
         fieldId.startsWith("team.") || fieldId.startsWith("player.") -> FieldStatus.EDITABLE
         fieldId == "ml.manager" -> if (managerRecords.isEmpty()) FieldStatus.NOT_FOUND else FieldStatus.VERIFIED
-        fieldId == "bal.player" -> if (balPlayer() != null) FieldStatus.VERIFIED else FieldStatus.NOT_FOUND
         else -> FieldStatus.NOT_VERIFIED
     }
 }
@@ -367,44 +318,25 @@ class WorkspaceSession(val backup: NativeBackup, val pkg: NativePackage) {
  * The row identifiers every editing table must expose, independent of the UI toolkit.
  *
  * The Compose workspace renders exactly these rows, and the regression tests assert that the
- * specification keeps the required rows, keeps the PES 2017 and PES 2018 finance sets apart,
- * and never marks a field editable without a verified byte range.
+ * specification keeps the required rows and never marks a field editable without a verified
+ * byte range.
  */
 object WorkspaceTableSpec {
 
     /** Every section is present unconditionally, before a save is loaded. */
     val sections: List<SectionId> = SectionId.entries.toList()
 
-    /** PES 2017: one main club financial balance and no transfer/salary split. */
-    val financeRows2017 = listOf("ml.balance2017")
-
     /** PES 2018: Transfer Budget and Salary Budget are independent; balance is optional. */
     val financeRows2018 = listOf("ml.transfer", "ml.salary", "ml.balance")
 
-    val masterLeagueRows = listOf("ml.manager") + financeRows2017
     val masterLeagueRowsPes2018 = listOf("ml.manager") + financeRows2018
     val followersRows = listOf("ml.followers")
-
-    val legendRows = listOf(
-        "bal.player", "bal.shooting", "bal.passing", "bal.dribbling", "bal.defence",
-        "bal.speed", "bal.physical", "bal.stamina"
-    )
-
-    val trainingRows = listOf(
-        "bal.skill.training", "bal.position.training", "bal.focus.points", "bal.manager.trust",
-        "bal.skills", "bal.playing.styles", "bal.height", "bal.weight", "bal.stronger.foot",
-        "bal.weak.foot.usage", "bal.weak.foot.accuracy", "bal.form", "bal.injury.resistance"
-    )
 
     val attributeRows = listOf(
         "attr.shooting", "attr.passing", "attr.dribbling", "attr.defence",
         "attr.speed", "attr.physical", "attr.stamina"
     )
 
-    /** The finance rows that must be shown for a game (both sets before the game is known). */
-    fun financeRowsFor(game: GameProfile?): List<String> = when (game) {
-        GameProfile.PES2017 -> financeRows2017
-        GameProfile.PES2018 -> financeRows2018
-        null -> financeRows2017 + financeRows2018
-    }
+    /** The finance rows the PES 2018 Master League workspace shows. */
+    fun financeRowsFor(game: GameProfile?): List<String> = financeRows2018
 }
