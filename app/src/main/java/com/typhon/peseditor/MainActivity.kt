@@ -1,6 +1,6 @@
 package com.typhon.peseditor
 
-import android.content.pm.ActivityInfo
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -10,20 +10,35 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import com.typhon.peseditor.save.SaveStore
 import com.typhon.peseditor.ui.BudgetState
+import com.typhon.peseditor.ui.ThemeStore
 import com.typhon.peseditor.ui.TyphonRoot
+import com.typhon.peseditor.ui.UpdateChecker
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         val store = SaveStore(applicationContext)
+        val themeStore = ThemeStore(applicationContext)
 
         setContent {
             val scope = rememberCoroutineScope()
-            val state = remember { BudgetState(store, scope) }
+            val state = remember { BudgetState(store, scope, themeStore) }
+            val context = LocalContext.current
+
+            val openUrl: (String) -> Unit = { url ->
+                runCatching {
+                    ContextCompat.startActivity(
+                        context,
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+                        null
+                    )
+                }
+            }
 
             val importLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
@@ -53,7 +68,9 @@ class MainActivity : ComponentActivity() {
                     val base = state.sourceName?.substringBeforeLast('.') ?: "PES2018-ML"
                     val extension = if (state.backup?.archive == true) "zip" else "bin"
                     exportLauncher.launch("${base.ifBlank { "PES2018-ML" }}-TYPHON.$extension")
-                }
+                },
+                onGithub = { openUrl(UpdateChecker.REPO_URL) },
+                onOpenUrl = openUrl
             )
         }
     }
