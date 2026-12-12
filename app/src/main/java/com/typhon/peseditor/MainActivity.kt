@@ -11,7 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import com.typhon.peseditor.save.SaveStore
-import com.typhon.peseditor.ui.EditorState
+import com.typhon.peseditor.ui.BudgetState
 import com.typhon.peseditor.ui.TyphonRoot
 
 class MainActivity : ComponentActivity() {
@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val scope = rememberCoroutineScope()
-            val state = remember { EditorState(store, scope) }
+            val state = remember { BudgetState(store, scope) }
 
             val importLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
@@ -50,19 +50,9 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 onExport = {
-                    val base = state.session?.loaded?.displayName?.substringAfterLast('/')
-                        ?.substringBeforeLast('.')
-                        ?: state.nativeSourceName?.substringBeforeLast('.')
-                        ?: "PES-EDIT"
-                    val extension = when {
-                        state.native == null -> "pes"
-                        state.native?.archive == true -> "zip"
-                        else -> "bin"
-                    }
-                    exportLauncher.launch("${base.ifBlank { "PES-EDIT" }}-TYPHON.$extension")
-                },
-                onForceLandscape = {
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    val base = state.sourceName?.substringBeforeLast('.') ?: "PES2018-ML"
+                    val extension = if (state.backup?.archive == true) "zip" else "bin"
+                    exportLauncher.launch("${base.ifBlank { "PES2018-ML" }}-TYPHON.$extension")
                 }
             )
         }
