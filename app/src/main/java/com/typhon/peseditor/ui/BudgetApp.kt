@@ -237,8 +237,7 @@ private fun BudgetScreen(state: BudgetState, onExport: () -> Unit) {
         GlassPanel(Modifier.weight(1f).fillMaxSize(), accent = state.accent.color, glow = true) {
             SectionHeader(
                 "Master League budgets",
-                if (state.budgetsReadable) "Read from this save · values are in whole hundreds"
-                else "Load a save whose budget block is recognised",
+                if (state.budgetsReadable) "Read from this save" else "Load a save whose budget block is recognised",
                 state.accent.color
             )
             Spacer(Modifier.height(12.dp))
@@ -250,13 +249,62 @@ private fun BudgetScreen(state: BudgetState, onExport: () -> Unit) {
                 )
                 return@GlassPanel
             }
-            BudgetField("Transfer budget", state.transferDraft, state.accent.color) {
+
+            NumberField("Transfer budget", state.transferDraft, state.accent.color) {
                 state.transferDraft = it
             }
-            Spacer(Modifier.height(12.dp))
-            BudgetField("Salary budget", state.salaryDraft, state.accent.color) {
-                state.salaryDraft = it
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Stored at 0x%X as a u32 big-endian count of %d. The three supplied saves read " +
+                    "67,600,200 / 47,335,800 / 47,335,800, exactly the game's Transfer Budget."
+                    .format(MlBudget.TRANSFER_OFFSET, MlBudget.UNIT),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                color = Cyber.TextFaint
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Divider()
+            Spacer(Modifier.height(10.dp))
+
+            Text(
+                "SALARY BUDGET",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                color = Cyber.TextFaint
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "The game shows the salary cap minus the squad's wages. That cap is 0x%X and it is " +
+                    "the same in all three saves, so the displayed value cannot be read from the file " +
+                    "alone. Tell the app what the game shows now and what you want, and it writes the cap."
+                    .format(MlBudget.SALARY_OFFSET),
+                style = MaterialTheme.typography.bodySmall,
+                color = Cyber.TextMuted
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                NumberField("Salary the game shows now", state.salaryCurrentDraft, state.accent.color) {
+                    state.salaryCurrentDraft = it
+                }
+                NumberField("New salary budget", state.salaryNewDraft, state.accent.color) {
+                    state.salaryNewDraft = it
+                }
             }
+            state.original?.let { values ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Cap in this save: %s".format("%,d".format(values.salaryCap)),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    color = Cyber.TextFaint
+                )
+            }
+            state.wageBill()?.let { wages ->
+                Text(
+                    "Wage bill implied: %s".format("%,d".format(wages)),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                    color = Cyber.TextFaint
+                )
+            }
+
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NeonButton("Revert", { state.revertDrafts() }, accent = Cyber.TextMuted)
@@ -265,7 +313,7 @@ private fun BudgetScreen(state: BudgetState, onExport: () -> Unit) {
                     onExport,
                     accent = state.accent.color,
                     filled = true,
-                    enabled = state.isLoaded && state.budgetsReadable
+                    enabled = state.canExport
                 )
             }
             Spacer(Modifier.height(14.dp))
@@ -273,25 +321,22 @@ private fun BudgetScreen(state: BudgetState, onExport: () -> Unit) {
             Spacer(Modifier.height(10.dp))
             state.original?.let { values ->
                 InfoRow("Transfer budget in file", values.transfer.toString())
-                InfoRow("Salary budget in file", values.salaryCap.toString())
+                InfoRow("Salary cap in file", values.salaryCap.toString())
             }
             InfoRow("Transfer word", "0x%X · u32 big-endian".format(MlBudget.TRANSFER_OFFSET))
-            InfoRow("Salary word", "0x%X · u32 big-endian".format(MlBudget.SALARY_OFFSET))
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "The salary word is the cap for the season, not the money left: the game shows " +
-                    "the cap minus your squad's wages. Export writes the two words only, then " +
-                    "re-imports the result and reads both values back.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Cyber.TextFaint
-            )
+            InfoRow("Salary cap word", "0x%X · u32 big-endian".format(MlBudget.SALARY_OFFSET))
         }
     }
 }
 
 @Composable
-private fun BudgetField(label: String, value: String, accent: androidx.compose.ui.graphics.Color, onChange: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth()) {
+private fun NumberField(
+    label: String,
+    value: String,
+    accent: androidx.compose.ui.graphics.Color,
+    onChange: (String) -> Unit
+) {
+    Column {
         Text(
             label.uppercase(),
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
@@ -300,7 +345,7 @@ private fun BudgetField(label: String, value: String, accent: androidx.compose.u
         Spacer(Modifier.height(5.dp))
         Box(
             Modifier
-                .width(280.dp)
+                .width(250.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(Cyber.PanelHigh)
                 .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(9.dp))

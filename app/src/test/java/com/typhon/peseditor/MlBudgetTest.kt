@@ -47,6 +47,24 @@ class MlBudgetTest {
     }
 
     @Test
+    fun `salary cap is derived from the value the game shows`() {
+        // The three real saves: cap 145,883,800 and salary 31,560,600 / 74,613,400 / 72,613,400.
+        val cap = 145_883_800L
+        assertEquals(114_323_200L, MlBudget.wages(cap, 31_560_600L))
+        assertEquals(71_270_400L, MlBudget.wages(cap, 74_613_400L))
+        assertEquals(73_270_400L, MlBudget.wages(cap, 72_613_400L))
+
+        // The youth signing lowered the shown salary by 2,000,000 with the same cap.
+        assertEquals(2_000_000L, MlBudget.wages(cap, 72_613_400L)!! - MlBudget.wages(cap, 74_613_400L)!!)
+
+        // Setting the shown salary keeps the wage bill and moves the cap by the same amount.
+        assertEquals(cap + 5_000_000L, MlBudget.capFor(cap, 74_613_400L, 79_613_400L))
+        assertEquals(cap - 10_000_000L, MlBudget.capFor(cap, 74_613_400L, 64_613_400L))
+        assertNull(MlBudget.capFor(cap, cap + 1, 0))
+        assertNull(MlBudget.capFor(cap, 0, MlBudget.MAX + 100))
+    }
+
+    @Test
     fun `refuses out of range and untrusted blocks`() {
         val data = save()
         assertFalse(MlBudget.write(data, -100, 0))

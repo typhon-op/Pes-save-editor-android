@@ -4,13 +4,11 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.typhon.peseditor.save.ImportFailure
 import com.typhon.peseditor.save.ImportOutcome
 import com.typhon.peseditor.save.MlBudget
 import com.typhon.peseditor.save.NativeBackup
 import com.typhon.peseditor.save.NativePackage
 import com.typhon.peseditor.save.NativeSaveType
-import com.typhon.peseditor.save.SaveException
 import com.typhon.peseditor.save.SaveImporter
 import com.typhon.peseditor.save.SaveStore
 import kotlinx.coroutines.CoroutineScope
@@ -26,8 +24,11 @@ enum class Screen(val label: String, val glyph: String) {
 }
 
 /**
- * Everything the two screens need: one imported PES 2018 Master League package, its two budget
- * values, and the export path.
+ * One imported PES 2018 Master League package and the two budget edits.
+ *
+ * The transfer budget is stored directly. The salary budget is not: the game shows the salary
+ * cap minus the squad's wages, so the app asks for the value the game shows now and writes the
+ * cap that makes the new value appear.
  */
 class BudgetState(
     private val store: SaveStore,
@@ -40,12 +41,12 @@ class BudgetState(
     var pkg by mutableStateOf<NativePackage?>(null)
     var sourceName by mutableStateOf<String?>(null)
 
-    /** Budgets read from the loaded save, in the save's currency units. */
+    /** Values read from the loaded save. */
     var original by mutableStateOf<MlBudget.Values?>(null)
 
-    /** Drafts, held as text so the user can type freely. */
     var transferDraft by mutableStateOf("")
-    var salaryDraft by mutableStateOf("")
+    var salaryCurrentDraft by mutableStateOf("")
+    var salaryNewDraft by mutableStateOf("")
 
     var busy by mutableStateOf<String?>(null)
     var banner by mutableStateOf<String?>(null)
@@ -54,13 +55,22 @@ class BudgetState(
 
     val isLoaded: Boolean get() = pkg != null
     val budgetsReadable: Boolean get() = original != null
-    val canExport: Boolean get() = pkg != null
+    val canExport: Boolean get() = pkg != null && budgetsReadable
+
+    /** The cap implied by the drafts. Null when a salary draft is unusable. */
+    fun plannedCap(): Long? {
+        val start = original ?: return null
+        val current = parse(salaryCurrentDraft) ?: return null
+        val wanted = parse(salaryNewDraft) ?: return null
+        return MlBudget.capFor(start.salaryCap, current, wanted)
+    }
 
     val changed: Boolean
         get() {
             val start = original ?: return false
-            return parse(transferDraft)?.let { it != start.transfer } == true ||
-                parse(salaryDraft)?.let { it != start.salaryCap } == true
+            val transfer = parse(transferDraft) ?: return false
+            val cap = plannedCap() ?: return transfer != start.transfer
+            return transfer != start.transfer || cap != start.salaryCap
         }
 
     fun importFromUri(uri: Uri, name: String?) {
@@ -109,32 +119,40 @@ class BudgetState(
         sourceName = name
         original = values
         transferDraft = values?.transfer?.toString().orEmpty()
-        salaryDraft = values?.salaryCap?.toString().orEmpty()
+        salaryCurrentDraft = ""
+        salaryNewDraft = ""
         lastExported = null
         banner = if (values != null) {
             "${master.save.header.gameLabel} Master League loaded"
         } else {
-            "${master.save.header.gameLabel} Master League loaded, but the budget block was not recognised"
+            "The budget block was not recognised at 0x%X".format(MlBudget.TRANSFER_OFFSET)
         }
         screen = if (values != null) Screen.BUDGETS else Screen.SAVE
     }
 
-    /** Writes the drafts into the save and returns the bytes to export. */
-    private fun editedBytes(): ByteArray? {
+    /** The payload with both words written, or null when a value cannot be used. */
+    private fun editedPayload(): ByteArray? {
         val current = pkg ?: return null
-        val transfer = parse(transferDraft)
-        val salary = parse(salaryDraft)
-        if (transfer == null || salary == null) {
-            lastError = "Enter a whole number for both budgets."
+        val start = original ?: run {
+            lastError = "The budget block in this save was not recognised, so nothing can be written."
             return null
         }
-        if (transfer > MlBudget.MAX || salary > MlBudget.MAX) {
-            lastError = "The largest budget is ${"%,d".format(MlBudget.MAX)}."
+        val transfer = parse(transferDraft)
+        if (transfer == null || transfer > MlBudget.MAX) {
+            lastError = "Enter a valid transfer budget."
             return null
+        }
+        val cap = when {
+            salaryNewDraft.isBlank() && salaryCurrentDraft.isBlank() -> start.salaryCap
+            else -> plannedCap() ?: run {
+                lastError = "Enter the salary the game shows now and the new salary budget. " +
+                    "The current value must be between 0 and ${start.salaryCap}."
+                return null
+            }
         }
         val payload = current.bytes.copyOf()
-        if (!MlBudget.write(payload, transfer, salary)) {
-            lastError = "The budget block in this save was not recognised, so nothing was written."
+        if (!MlBudget.write(payload, transfer, cap)) {
+            lastError = "The budget block was not recognised, so nothing was written."
             return null
         }
         val source = backup ?: return null
@@ -145,15 +163,15 @@ class BudgetState(
         scope.launch {
             busy = "Rebuilding save"
             try {
-                val bytes = withContext(Dispatchers.Default) { editedBytes() } ?: return@launch
-                val check = withContext(Dispatchers.Default) { verify(bytes) }
-                if (check != null) {
-                    lastError = check
+                val expected = withContext(Dispatchers.Default) { editedPayload() } ?: return@launch
+                val issue = withContext(Dispatchers.Default) { verify(expected) }
+                if (issue != null) {
+                    lastError = issue
                     return@launch
                 }
-                withContext(Dispatchers.IO) { store.exportToUri(uri, bytes) }
+                withContext(Dispatchers.IO) { store.exportToUri(uri, expected) }
                 lastExported = sourceName
-                banner = "Exported and re-read · ${bytes.size} bytes"
+                banner = "Exported and re-read · ${expected.size} bytes"
             } catch (e: Exception) {
                 lastError = "Export failed: ${e.message}"
             } finally {
@@ -162,11 +180,12 @@ class BudgetState(
         }
     }
 
-    /** Re-imports the produced bytes and re-reads both budgets. Returns an issue, or null. */
+    /** Re-imports the export and checks both words and every other byte. */
     private fun verify(bytes: ByteArray): String? {
         val current = pkg ?: return "No save loaded"
+        val start = original ?: return "No budget block"
         val transfer = parse(transferDraft) ?: return "Bad transfer value"
-        val salary = parse(salaryDraft) ?: return "Bad salary value"
+        val cap = plannedCap() ?: start.salaryCap
         val outcome = try {
             SaveImporter.import(bytes, "export.zip")
         } catch (e: Exception) {
@@ -177,40 +196,42 @@ class BudgetState(
             ?: return "The export lost ${current.dataPath}"
         val values = MlBudget.read(again.bytes)
             ?: return "The exported budget block was not recognised"
-        if (values.transfer != (transfer / MlBudget.UNIT) * MlBudget.UNIT ||
-            values.salaryCap != (salary / MlBudget.UNIT) * MlBudget.UNIT
-        ) {
-            return "The exported budgets do not read back as written"
+        if (values.transfer != (transfer / MlBudget.UNIT) * MlBudget.UNIT) {
+            return "The exported transfer budget does not read back as written"
         }
+        if (values.salaryCap != (cap / MlBudget.UNIT) * MlBudget.UNIT) {
+            return "The exported salary word does not read back as written"
+        }
+        val allowed = listOf(
+            MlBudget.TRANSFER_OFFSET until MlBudget.TRANSFER_OFFSET + 4,
+            MlBudget.SALARY_OFFSET until MlBudget.SALARY_OFFSET + 4
+        )
+        val base = current.bytes
+        var outside = 0
+        for (i in base.indices) {
+            if (i < again.bytes.size && base[i] != again.bytes[i] && allowed.none { i in it }) outside++
+        }
+        if (outside > 0) return "$outside byte(s) changed outside the two budget words"
         return null
     }
 
-    /** Resets the drafts to the values in the loaded save. */
     fun revertDrafts() {
         val values = original ?: return
         transferDraft = values.transfer.toString()
-        salaryDraft = values.salaryCap.toString()
+        salaryCurrentDraft = ""
+        salaryNewDraft = ""
         banner = "Drafts reset to the values read from the save"
-    }
-
-    fun saveWorkingCopy() {
-        val file = store.savesDir.listFiles()?.firstOrNull { it.name == sourceName } ?: return
-        val bytes = editedBytes() ?: return
-        scope.launch {
-            withContext(Dispatchers.IO) { store.saveWorkingCopy(file, bytes) }
-            banner = "Saved into ${file.name}"
-        }
     }
 
     fun clearError() {
         lastError = null
     }
 
+    fun wageBill(): Long? {
+        val values = original ?: return null
+        val shown = parse(salaryCurrentDraft) ?: return null
+        return MlBudget.wages(values.salaryCap, shown)
+    }
+
     private fun parse(text: String): Long? = text.trim().replace(",", "").toLongOrNull()
-
-    /** Human text for the import report and any failure. */
-    fun describeFailure(error: ImportFailure): String = error.headline
-
-    @Suppress("unused")
-    private fun unusedSaveException(e: SaveException): String = e.message ?: ""
 }
