@@ -19,6 +19,8 @@ class MlBudgetTest {
         return data
     }
 
+    private fun blank(): ByteArray = save()
+
     private fun put(data: ByteArray, offset: Int, value: Long) {
         data[offset] = (value ushr 24).toByte()
         data[offset + 1] = (value ushr 16).toByte()
@@ -75,5 +77,34 @@ class MlBudgetTest {
         put(broken, MlBudget.TRANSFER_OFFSET + 4, 1)  // an unused word is no longer zero
         assertNull(MlBudget.read(broken))
         assertFalse(MlBudget.write(broken, 1_000_000, 1_000_000))
+    }
+
+    @Test
+    fun `edge cases are refused, never clamped`() {
+        // Below the block, a huge value must fail, not wrap.
+        assertFalse(MlBudget.write(blank(), -1L, 1_000_000L))
+        assertFalse(MlBudget.write(blank(), 1_000_000L, MlBudget.MAX + 1))
+        assertFalse(MlBudget.write(blank(), MlBudget.MAX + 100, 1_000_000L))
+        // The largest accepted value is exactly MAX for both words.
+        assertTrue(MlBudget.write(blank(), MlBudget.MAX, MlBudget.MAX))
+
+        // A "salary the game shows now" above the cap is impossible: the game never shows that.
+        val cap = 145_883_800L
+        assertNull(MlBudget.capFor(cap, cap + 100, 1_000_000L))
+        // A new salary above MAX is refused.
+        assertNull(MlBudget.capFor(cap, 0, MlBudget.MAX + 100))
+        // Raising the shown salary above the old cap raises the cap with it; it stays legal.
+        // wages = cap - 10,000,000, so a new shown salary of cap + 5,000,000 needs cap + 140,883,800.
+        val raised = MlBudget.capFor(cap, 10_000_000L, cap + 5_000_000L)!!
+        assertEquals(286_767_600L, raised)
+        // A new salary above the old cap is legal: the cap grows by the same difference.
+        assertEquals(
+            cap - 10_000_000L + 150_883_800L,
+            MlBudget.capFor(cap, 10_000_000L, 150_883_800L)
+        )
+
+        // Untrusted or short buffers are never written.
+        assertFalse(MlBudget.write(ByteArray(16), 1_000L, 1_000L))
+        assertFalse(MlBudget.write(blank().also { it[MlBudget.TRANSFER_OFFSET + 4] = 1 }, 1_000L, 1_000L))
     }
 }
