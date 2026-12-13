@@ -1,6 +1,7 @@
 # Feature matrix
 
-Scope: **PES 2018, Xbox 360 Europe, Master League only**, on Android 10+.
+Scope: **PES 2018, Xbox 360 Europe, Master League and Become a Legend focus points**, on
+Android 10+.
 
 Legend: **Verified** = an automated JVM test exercises it; **Implemented** = wired end to end but
 not covered by a device test; **Unavailable** = not decoded or out of scope, so it is not offered.
@@ -15,7 +16,8 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | PES 2017 refused with a reason | Verified |
 | Structure probe before any table is trusted | Verified |
 | PES 2018 Master League package selected automatically | Verified |
-| Become a Legend and system-data packages | Recognised, not editable |
+| Become a Legend package selected when there is no Master League package | Verified |
+| System-data packages | Recognised, not editable |
 | Damaged, empty or unrelated archive reported with a reason | Verified |
 
 ## Budgets
@@ -31,6 +33,23 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Out-of-range or impossible value refused, never clamped | Verified |
 | Damaged block refused instead of written | Verified |
 | Original, Draft and Applied value shown on each card | Implemented; not viewed on a device |
+| Widest value `999,999,900` never truncated: three columns, or one row per value when the card is narrow | Layout arithmetic verified; not viewed on a device |
+| Heading reads `PES 2018 · FOOTBALL LIFE` | Source only |
+| Launcher name `Pes save editor` | Verified by a resource test |
+
+## Become a Legend focus points
+
+| Feature | Status |
+| --- | --- |
+| Read `0xA3E461` (u8) as 0 and 21 from the two supplied saves | Verified |
+| Edit the focus points, range 0 – 21 | Verified |
+| One byte written; seven area counters and pool byte untouched | Verified |
+| Value above 21 refused, never clamped | Verified |
+| Export and re-import read the exact modified value | Verified |
+| Undo draft and revert payload | Payload path verified; the two screen actions are state resets and were not clicked |
+| Automatic snapshot before the edit | Verified |
+| Process-death recovery of a focus-points edit | Verified on the JVM: record fields, working copy, hashes and value check (`BalSessionTest`) |
+| Undo and revert after a restore | Verified on the JVM at the record and value level; the screen buttons were not clicked |
 
 ## Export and recovery
 
@@ -44,7 +63,7 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Write to Downloads through MediaStore with a temp file and journal | Implemented; needs a device |
 | Recovery of an interrupted export at the next start | Implemented; needs a device |
 | Session committed before in-memory state changes | Verified |
-| Session restore after process death | Implemented; restore path covered by `StorageAndSnapshotTest` and `SessionTransactionTest` |
+| Session restore after process death | Implemented; restore path covered by `StorageAndSnapshotTest`, `SessionTransactionTest` and `BalSessionTest` |
 | Revert to the imported values | Implemented; the screen action is not unit-tested, but the imported payload and snapshot it returns to are |
 | Immutable original snapshot, hash-checked on every use | Verified |
 | Stale or cancelled action changes nothing | Verified |

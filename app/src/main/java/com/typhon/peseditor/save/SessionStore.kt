@@ -12,8 +12,13 @@ import java.io.File
  * ```
  * session/CURRENT                  the authoritative commit record (generation + session fields)
  * session/CURRENT.previous         the previous committed record, kept for recovery
- * session/generations/<n>/working.bin   the working copy that belongs to generation <n>
+ * session/generations/<n>/working.bin        the Master League working copy of generation <n>
+ * session/generations/<n>/focus-working.bin  the Become a Legend working copy of generation <n>
  * ```
+ *
+ * A record can describe a Master League package, a Become a Legend package or both. Each
+ * package has its own working copy and its own hash. Schema 2 records (Master League only)
+ * still load; new records are written as schema 3.
  *
  * A generation is written and verified before CURRENT names it. CURRENT is replaced through a
  * same-directory atomic rename, and the old CURRENT is preserved as CURRENT.previous first.
@@ -41,7 +46,17 @@ class SessionStore(
         val salaryCap: Long,
         val workingSha256: String?,
         val applied: Boolean,
-        val updatedAt: Long
+        val updatedAt: Long,
+        /** Payload path of the Become a Legend package, when the source holds one. */
+        val focusPackagePath: String? = null,
+        /** Focus points read from the imported save. */
+        val focusOriginal: Int? = null,
+        /** Focus points applied to the working copy, or null when nothing was applied. */
+        val focusApplied: Int? = null,
+        /** Size of the Become a Legend payload. */
+        val focusPayloadSize: Long = 0L,
+        /** Digest of the Become a Legend working copy, null when there is none. */
+        val focusWorkingSha256: String? = null
     )
 
     sealed interface Load {
@@ -69,6 +84,11 @@ class SessionStore(
     private val dir = File(root, "session").apply { mkdirs() }
     private val generationsDir = File(dir, "generations").apply { mkdirs() }
     private val current = File(dir, "CURRENT")
+
+    private companion object {
+        const val WORKING = "working.bin"
+        const val FOCUS_WORKING = "focus-working.bin"
+    }
     private val previous = File(dir, "CURRENT.previous")
 
     val snapshotStore = SnapshotStore(root)
@@ -88,12 +108,17 @@ class SessionStore(
     }
 
     /**
-     * Writes the working copy for [generation] and commits [session].
+     * Writes the working copies for [generation] and commits [session].
      *
      * Throws [SaveException] when the commit did not happen; the previous commit stays valid.
      * Returns [Outcome.Unconfirmed] when CURRENT was replaced but the directory sync failed.
      */
-    fun commit(generation: Long, session: Session, working: ByteArray? = null): Outcome {
+    fun commit(
+        generation: Long,
+        session: Session,
+        working: ByteArray? = null,
+        focusWorking: ByteArray? = null
+    ): Outcome {
         require(generation > 0) { "generation must be positive" }
         require(session.sourceSha256.length == 64) { "session has no valid source hash" }
         if (session.applied) {
@@ -106,7 +131,24 @@ class SessionStore(
             if (session.workingSha256 != hash) {
                 throw SaveException("The working copy hash does not match. Nothing was committed.")
             }
-            writeWorking(generation, bytes, hash)
+            writeWorking(generation, bytes, hash, workingName = WORKING)
+        }
+        if (session.focusWorkingSha256 != null) {
+            val bytes = focusWorking ?: throw SaveException(
+                "The focus points working copy is missing. Nothing was committed."
+            )
+            if (bytes.size.toLong() != session.focusPayloadSize) {
+                throw SaveException(
+                    "The focus points working copy has a different size. Nothing was committed."
+                )
+            }
+            val hash = Hashing.sha256(bytes)
+            if (session.focusWorkingSha256 != hash) {
+                throw SaveException(
+                    "The focus points working copy hash does not match. Nothing was committed."
+                )
+            }
+            writeWorking(generation, bytes, hash, workingName = FOCUS_WORKING)
         }
 
         val text = encode(generation, session)
@@ -186,8 +228,15 @@ class SessionStore(
     }
 
     /** Bytes of the working copy that belongs to [generation], or null when damaged. */
-    fun loadWorking(generation: Long, hash: String): ByteArray? {
-        val file = workingFile(generation)
+    fun loadWorking(generation: Long, hash: String): ByteArray? =
+        loadWorkingFile(generation, hash, WORKING)
+
+    /** Bytes of the Become a Legend working copy, or null when damaged or absent. */
+    fun loadFocusWorking(generation: Long, hash: String): ByteArray? =
+        loadWorkingFile(generation, hash, FOCUS_WORKING)
+
+    private fun loadWorkingFile(generation: Long, hash: String, workingName: String): ByteArray? {
+        val file = workingFile(generation, workingName)
         if (!file.isFile) return null
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
         return if (Hashing.sha256(bytes) == hash) bytes else null
@@ -202,9 +251,14 @@ class SessionStore(
 
     // ------------------------------------------------------------------ internals
 
-    private fun writeWorking(generation: Long, bytes: ByteArray, hash: String) {
+    private fun writeWorking(
+        generation: Long,
+        bytes: ByteArray,
+        hash: String,
+        workingName: String
+    ) {
         val directory = File(generationsDir, generation.toString()).apply { mkdirs() }
-        val tmp = File(directory, "working.bin.tmp")
+        val tmp = File(directory, "$workingName.tmp")
         sync.writeDurable(tmp, bytes)
         val read = runCatching { tmp.readBytes() }.getOrNull()
         if (read == null || read.size != bytes.size || Hashing.sha256(read) != hash) {
@@ -212,7 +266,7 @@ class SessionStore(
             throw SaveException("The working copy did not read back. Nothing was committed.")
         }
         try {
-            sync.replace(tmp, File(directory, "working.bin"))
+            sync.replace(tmp, File(directory, workingName))
         } catch (e: Exception) {
             tmp.delete()
             throw SaveException("The working copy could not be stored. Nothing was committed.", e)
@@ -227,8 +281,8 @@ class SessionStore(
         }
     }
 
-    private fun workingFile(generation: Long): File =
-        File(File(generationsDir, generation.toString()), "working.bin")
+    private fun workingFile(generation: Long, workingName: String): File =
+        File(File(generationsDir, generation.toString()), workingName)
 
     private fun validate(commit: Commit): String? {
         val session = commit.session
@@ -244,7 +298,7 @@ class SessionStore(
         if (session.applied) {
             val expected = session.workingSha256
                 ?: return "The session has no working-copy hash."
-            val file = workingFile(commit.generation)
+            val file = workingFile(commit.generation, WORKING)
             if (!file.isFile) {
                 return "The working copy is missing. Revert to the original."
             }
@@ -255,6 +309,32 @@ class SessionStore(
             }
             if (Hashing.sha256(bytes) != expected) {
                 return "The working copy is damaged. Revert to the original."
+            }
+        }
+        val focusOriginal = session.focusOriginal
+        val focusApplied = session.focusApplied
+        if (focusOriginal != null && focusOriginal !in 0..0xFF) {
+            return "The session has an invalid focus points value."
+        }
+        if (focusApplied != null && focusApplied !in 0..0xFF) {
+            return "The session has an invalid focus points value."
+        }
+        val focusExpected = session.focusWorkingSha256
+        if (focusExpected != null) {
+            if (focusApplied == null) {
+                return "The session has no applied focus points value."
+            }
+            val file = workingFile(commit.generation, FOCUS_WORKING)
+            if (!file.isFile) {
+                return "The focus points working copy is missing. Revert to the original."
+            }
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+                ?: return "The focus points working copy is unreadable. Revert to the original."
+            if (bytes.size.toLong() != session.focusPayloadSize) {
+                return "The focus points working copy has a different size. Revert to the original."
+            }
+            if (Hashing.sha256(bytes) != focusExpected) {
+                return "The focus points working copy is damaged. Revert to the original."
             }
         }
         return null
@@ -281,7 +361,9 @@ class SessionStore(
         // A partly written or appended file is not a commit record.
         if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
         val map = parseFlat(text) ?: return null
-        if (map["schema"] != "2") return null
+        // Schema 2 records hold a Master League package only. Schema 3 adds the optional
+        // Become a Legend fields. Both load; new records are written as schema 3.
+        if (map["schema"] != "2" && map["schema"] != "3") return null
         val generation = map["generation"]?.toLongOrNull() ?: return null
         if (generation <= 0) return null
         val session = runCatching {
@@ -297,14 +379,19 @@ class SessionStore(
                 salaryCap = map["salaryCap"]?.toLong() ?: return null,
                 workingSha256 = map["workingSha256"],
                 applied = map["applied"]?.toBoolean() ?: false,
-                updatedAt = map["updatedAt"]?.toLongOrNull() ?: 0L
+                updatedAt = map["updatedAt"]?.toLongOrNull() ?: 0L,
+                focusPackagePath = map["focusPackagePath"],
+                focusOriginal = map["focusOriginal"]?.toIntOrNull(),
+                focusApplied = map["focusApplied"]?.toIntOrNull(),
+                focusPayloadSize = map["focusPayloadSize"]?.toLongOrNull() ?: 0L,
+                focusWorkingSha256 = map["focusWorkingSha256"]
             )
         }.getOrNull() ?: return null
         return Commit(generation, session)
     }
 
     private fun encode(generation: Long, s: Session): String = buildString {
-        append("{\"schema\":2")
+        append("{\"schema\":3")
         append(",\"generation\":").append(generation)
         append(",\"sourceSha256\":\"").append(esc(s.sourceSha256)).append('"')
         append(",\"sourceSize\":").append(s.sourceSize)
@@ -317,6 +404,15 @@ class SessionStore(
         append(",\"salaryCap\":").append(s.salaryCap)
         append(",\"workingSha256\":").append(s.workingSha256?.let { "\"${esc(it)}\"" } ?: "null")
         append(",\"applied\":").append(s.applied)
+        append(",\"focusPackagePath\":").append(
+            s.focusPackagePath?.let { "\"${esc(it)}\"" } ?: "null"
+        )
+        append(",\"focusOriginal\":").append(s.focusOriginal ?: "null")
+        append(",\"focusApplied\":").append(s.focusApplied ?: "null")
+        append(",\"focusPayloadSize\":").append(s.focusPayloadSize)
+        append(",\"focusWorkingSha256\":").append(
+            s.focusWorkingSha256?.let { "\"${esc(it)}\"" } ?: "null"
+        )
         append(",\"updatedAt\":").append(s.updatedAt)
         append('}')
     }

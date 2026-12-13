@@ -1,11 +1,13 @@
 # TYphon Save Editor
 
-An Android editor for the **Master League budgets of PES 2018 (Xbox 360, Europe)**. It reads a
-save made by the PES 2018 Android native port, lets you change the transfer budget and the
-salary budget, and writes a new file to Downloads. One screen, offline, no accounts.
+An Android editor for the **Master League budgets and the Become a Legend focus points of
+PES 2018 (Xbox 360, Europe)**. It reads a save made by the PES 2018 Android native port, lets you
+change the transfer budget, the salary budget and the Become a Legend focus points, and writes a
+new file to Downloads. One screen, offline, no accounts. The launcher shows the app as
+**Pes save editor**; the project keeps its TYphon name.
 
 ```
-Application     TYphon Save Editor (com.typhon.peseditor)
+Application     Pes save editor (com.typhon.peseditor)
 Version         0.1 (versionCode 9)
 Minimum Android Android 10 / API 29
 Target          API 34
@@ -18,15 +20,14 @@ Language        Kotlin + Jetpack Compose, no native code
 | --- | --- |
 | Import | Pick a native-port backup ZIP or a single `data.bin` with the system file picker |
 | Read | Finds the PES 2018 Master League package and reads both budget words |
-| Edit | Transfer budget and salary budget, each shown as Original, Draft and Applied |
+| Edit | Transfer budget, salary budget and Become a Legend focus points, each shown as Original, Draft and Applied |
 | Save changes | Writes the two budget words into an in-memory working copy and commits a session |
 | Export | Rebuilds the archive, checks it, and writes it to Downloads through MediaStore |
 | Revert | Drops the working copy and returns to the values in the imported save |
 | Theme | Ten colour themes, kept across starts |
 
-Only PES 2018 Master League saves are accepted. Version markers 67, 80 and 81 are PES 2018. A
-PES 2017 save is refused with the reason. Become a Legend and system-data packages are not
-edited.
+PES 2018 Master League and Become a Legend saves are accepted. Version markers 67, 80 and 81 are
+PES 2018. A PES 2017 save is refused with the reason. System-data packages are not edited.
 
 ## Budgets
 
@@ -58,6 +59,24 @@ Evidence for these offsets: three real saves of one career show the transfer wor
 67,600,200 / 47,335,800 / 47,335,800, exactly the values the game displays, and the same cap
 word 145,883,800 while the game shows three different salaries.
 
+## Become a Legend focus points
+
+The focus points the game shows as left to spend are one unsigned byte in the Become a Legend
+`data.bin`. Measured on the two real saves supplied for this change (the same career, A. IWOBI at
+Arsenal FC, 8/8/2017):
+
+| Offset | Type | Meaning | Save with 0 points | Save with 21 points |
+| --- | --- | --- | --- | --- |
+| `0xA3E458` + 0..6 | 7 × u8 | points spent in each training area | 3 3 3 3 3 3 3 | 0 0 0 0 0 0 0 |
+| `0xA3E461` | u8 | focus points left to spend | 0 | 21 |
+| `0xA3E462` | u8 | focus points in the pool | 21 | 21 |
+
+The offset is relative to the extracted payload, not to the ZIP. Over the whole ±0x100 window
+around `0xA3E461` these counters and this byte are the only differences between the two saves, and
+7 × 3 = 21 matches the spent total. The editor writes `0xA3E461` only; the seven area counters, the
+pool byte and every other byte are left as they are. The accepted range is 0 to 21, the pool seen
+in both saves; a larger value is refused rather than guessed.
+
 ## Safety
 
 - The imported bytes are stored once in `originals/<sha256>.bin`, verified by size and SHA-256 on
@@ -74,9 +93,13 @@ word 145,883,800 while the game shows three different salaries.
 
 ## Tests
 
-`./gradlew :app:testDebugUnitTest` — **149 tests, 0 failures, 36 skipped** on this tree.
+`./gradlew :app:testDebugUnitTest` — **160 tests, 0 failures, 36 skipped** on this tree.
 
-- `BudgetRoundTripTest` (6, new) — synthetic save-shaped payload: export → re-import → exact
+- `BalFocusTest` (11, new) — the two real Become a Legend saves in
+  `app/src/test/resources/bal/`: detection, focus points read as 0 and 21, one-byte write, export
+  and re-import, every other byte preserved, snapshot intact, revert, out-of-range refusal, the
+  widest budget value fits its cell, and the app name.
+- `BudgetRoundTripTest` (6) — synthetic save-shaped payload: export → re-import → exact
   values, one budget edited without the other, salary cap from the shown salary, every
   unauthorized byte and archive entry preserved, imported payload and stored snapshot unchanged,
   damaged block refused.
@@ -108,13 +131,20 @@ export ANDROID_HOME=/path/to/android-sdk       # platform 34, build-tools 34.0.0
 ## Limitations
 
 - **No Android device or emulator was available here.** The app compiles and the unit tests pass,
-  but the screen was not launched. The new Original / Draft / Applied panels were not seen
-  running; they are checked by source review only.
+  but the screen was not launched. The value cards, the focus points card and the new name were
+  not seen running; they are checked by source review, by the layout arithmetic and by the
+  resource test only.
 - **No in-game test.** No edited save has been loaded by PES 2018, so in-game acceptance is not
-  claimed. The `0x30` block is preserved, but whether the game validates it is unknown.
-- **The real-save tests did not run.** The three user saves and the backup archive are not in
-  this environment. The budget offsets are verified by the earlier analysis and by unit tests,
-  not by this test run.
+  claimed. The `0x30` block is preserved, but whether the game validates it is unknown. For the
+  focus points this also means that the game may recompute the byte from the seven training-area
+  counters; that was not observed.
+- **The Master League real-save tests did not run.** The three user saves and the backup archive
+  are not in this environment. The budget offsets are verified by the earlier analysis and by unit
+  tests, not by this test run. The two Become a Legend saves *are* in the repository and their
+  tests do run.
+- **A Become a Legend edit is memory-only.** The session record that survives a process death is
+  written for Master League saves only, so a half-finished focus-points edit is lost if Android
+  kills the app. The automatic snapshot of the imported file is still written.
 - **The currency is unknown.** The save holds no reliable currency field, so values are shown as
   plain numbers.
 - **The release APK in `release/` predates the current source.** It was not rebuilt (not

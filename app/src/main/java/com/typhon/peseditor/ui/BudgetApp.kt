@@ -41,10 +41,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.typhon.peseditor.R
+import com.typhon.peseditor.save.BalFocus
 import com.typhon.peseditor.save.MlBudget
 
 /**
@@ -78,15 +80,24 @@ fun TyphonRoot(
                     )
                     Spacer(Modifier.height(10.dp))
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                        val showBudgets = state.mlLoaded
                         if (portrait) {
-                            TransferCard(state, Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(10.dp))
-                            SalaryCard(state, Modifier.fillMaxWidth())
-                        } else {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                TransferCard(state, Modifier.weight(1f))
-                                SalaryCard(state, Modifier.weight(1f))
+                            if (showBudgets) {
+                                TransferCard(state, Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(10.dp))
+                                SalaryCard(state, Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(10.dp))
                             }
+                            FocusCard(state, Modifier.fillMaxWidth())
+                        } else {
+                            if (showBudgets) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    TransferCard(state, Modifier.weight(1f))
+                                    SalaryCard(state, Modifier.weight(1f))
+                                }
+                                Spacer(Modifier.height(10.dp))
+                            }
+                            FocusCard(state, Modifier.fillMaxWidth())
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -225,7 +236,7 @@ private fun Toolbar(
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "PES 2018 · MASTER LEAGUE",
+                    "PES 2018 · FOOTBALL LIFE",
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = if (portrait) 9.sp else 11.sp),
                     color = pal.textMuted,
                     maxLines = 1
@@ -393,16 +404,71 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
     }
 }
 
+// ------------------------------------------------------------------ focus points
+
+@Composable
+private fun FocusCard(state: BudgetState, modifier: Modifier) {
+    val pal = LocalPalette.current
+    GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
+        SectionHeader("Become Legend Focus Points", "Become a Legend · one byte in the career save", pal.accentAlt)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "The focus points the game shows as left to spend. The editor writes this value only. " +
+                "The seven training areas and the rest of the player data stay as they are.",
+            style = MaterialTheme.typography.bodySmall,
+            color = pal.textMuted
+        )
+        Spacer(Modifier.height(8.dp))
+        ValueStates(
+            caption = "Focus points",
+            original = state.balOriginal?.toLong(),
+            draft = state.draftFocus()?.toLong(),
+            applied = state.balApplied?.toLong(),
+            accent = pal.accentAlt
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+            NumberInput(
+                label = "New focus points",
+                value = state.balDraft,
+                enabled = state.focusReadable,
+                onChange = { state.balDraft = it },
+                accent = pal.accentAlt,
+                modifier = Modifier.weight(1f)
+            )
+            ActionButton(
+                "Undo",
+                { state.undoFocusDraft() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = state.focusReadable
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            when {
+                state.focusReadable ->
+                    "Valid range 0 to ${BalFocus.MAX}. Spent in the seven training areas: " +
+                        "${state.balAllocated ?: 0}."
+                state.balPkg != null -> "The focus points block was not recognised in this save."
+                else -> "Import a PES 2018 Become a Legend save to edit focus points."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (state.focusReadable) pal.textMuted else pal.textFaint
+        )
+    }
+}
+
 // ---------------------------------------------------------------------- bottom bar
 
 @Composable
 private fun BottomBar(state: BudgetState) {
     val pal = LocalPalette.current
     val status = state.banner ?: when {
-        !state.isLoaded -> "Import a PES 2018 Master League save to start."
+        !state.isLoaded -> "Import a PES 2018 save to start."
         state.modified -> "Changes are in memory. Export to write the file."
-        else -> if (state.budgetsReadable) "Edit a value, then press SAVE CHANGES." else
-            "The budget block was not recognised in this save."
+        state.budgetsReadable || state.focusReadable -> "Edit a value, then press SAVE CHANGES."
+        else -> "The editable block was not recognised in this save."
     }
     Column(Modifier.fillMaxWidth()) {
         Text(
@@ -555,10 +621,22 @@ private fun ValueStates(
             )
             Spacer(Modifier.height(5.dp))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StateValue("Original", original, pal.textMuted, Modifier.weight(1f))
-            StateValue("Draft", draft, accent, Modifier.weight(1f))
-            StateValue("Applied", applied, pal.text, Modifier.weight(1f))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Three narrow columns cut the largest value off on a small phone, so those cards
+            // show one row per value instead. Nothing is ever truncated.
+            if (ValueMetrics.layoutFor(maxWidth.value) == ValueLayout.COLUMNS) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StateValue("Original", original, pal.textMuted, Modifier.weight(1f))
+                    StateValue("Draft", draft, accent, Modifier.weight(1f))
+                    StateValue("Applied", applied, pal.text, Modifier.weight(1f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StateValueRow("Original", original, pal.textMuted)
+                    StateValueRow("Draft", draft, accent)
+                    StateValueRow("Applied", applied, pal.text)
+                }
+            }
         }
     }
 }
@@ -570,7 +648,7 @@ private fun StateValue(label: String, value: Long?, color: Color, modifier: Modi
         modifier
             .clip(RoundedCornerShape(9.dp))
             .background(pal.panelHigh.copy(alpha = 0.55f))
-            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .padding(horizontal = 7.dp, vertical = 6.dp)
     ) {
         Text(
             label.uppercase(),
@@ -580,10 +658,40 @@ private fun StateValue(label: String, value: Long?, color: Color, modifier: Modi
         )
         Text(
             value?.let { formatMoney(it) } ?: "—",
-            style = NumberStyle.copy(fontSize = 13.sp),
+            style = NumberStyle.copy(fontSize = ValueMetrics.COLUMN_FONT_SP.sp),
             color = color,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun StateValueRow(label: String, value: Long?, color: Color) {
+    val pal = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(pal.panelHigh.copy(alpha = 0.55f))
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+            color = pal.textFaint,
+            maxLines = 1,
+            modifier = Modifier.width(ValueMetrics.LABEL_DP.dp)
+        )
+        Text(
+            value?.let { formatMoney(it) } ?: "—",
+            style = NumberStyle.copy(fontSize = ValueMetrics.ROW_FONT_SP.sp),
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
     }
 }

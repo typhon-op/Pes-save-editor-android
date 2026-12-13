@@ -3,6 +3,45 @@
 Everything below was produced by running the commands on this tree. Nothing here is a claim
 about behaviour that was not observed.
 
+## 2026-12-13 — Become a Legend focus points (second run)
+
+Environment: OpenJDK 17.0.21.1 (Temurin, `/tmp/jdk`), Android SDK 34 (`/tmp/sdk`), Gradle 8.7
+wrapper, Linux container. No device and no emulator.
+
+```
+export JAVA_HOME=/tmp/jdk
+export ANDROID_HOME=/tmp/sdk
+./gradlew --no-daemon :app:testDebugUnitTest
+
+BUILD SUCCESSFUL in 31s
+```
+
+| Suite | Tests | Failures | Skipped |
+| --- | --- | --- | --- |
+| **BalFocusTest** (new) | **11** | **0** | **0** |
+| Every other suite from the table below, unchanged | 149 | 0 | 36 |
+| **Total** | **160** | **0** | **36** |
+
+`BalFocusTest` runs on the two real Become a Legend archives from the supplied `Focus+.zip`, now
+stored at `app/src/test/resources/bal/focus-0.zip` and `focus-21.zip`:
+
+| Test | Result |
+| --- | --- |
+| `both supplied saves are detected as PES 2018 Become a Legend` | PASS — type 11, marker 80, title "Become a Legend", payload 12,164,353 bytes |
+| `the imported focus points read 0 and 21` | PASS — 0 and 21; area counters 21 and 0; pool byte 21 in both |
+| `the focus field is one unsigned byte at the verified offset` | PASS — `0xA3E461`; within ±0x100 only the seven area counters and this byte differ |
+| `a valid edit writes exactly one byte and reads back` | PASS — one changed offset, value 7 |
+| `values above the verified maximum are refused` | PASS — 22 and 255 refused, 21 accepted, 16-byte buffer refused |
+| `export and re-import keep the exact modified value` | PASS — 21 → 3 survives rebuild and re-import, size unchanged |
+| `every other archive entry and payload byte survives the export` | PASS — only `0xA3E461` differs, `0x30` block equal, other entries byte-identical |
+| `the automatic backup keeps the imported file and its value` | PASS — snapshot re-verifies by SHA-256 and still reads 0 |
+| `revert returns to the imported value and undo keeps the applied one` | PASS — imported payload reads 0, re-export is byte-identical |
+| `the widest budget value is never laid out where it would be truncated` | PASS — for 200..1400 dp the chosen layout always fits `999,999,900` |
+| `the application display name is Pes save editor` | PASS — `values/strings.xml` holds one `app_name` with the new text |
+
+What was **not** observed: the app on a screen, the focus-points card, the Undo button, and the
+game loading an edited save. The layout test checks the width arithmetic, not pixels.
+
 ## 2026-12-13 — unit tests
 
 Environment: OpenJDK 17.0.21 (Temurin build at `/tmp/tools/jdk-17.0.21.1+2`), Android SDK 34,

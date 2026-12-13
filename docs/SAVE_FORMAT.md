@@ -1,4 +1,4 @@
-# PES 2018 Master League save format (native port)
+# PES 2018 career save format (native port)
 
 This describes only what the editor uses. Measurements come from the PES 2018 Android native
 port's `data.bin`, as analysed for this project. Offsets that are not used are not described.
@@ -78,15 +78,69 @@ The app asks for both displayed salaries, computes `newCap`, and writes it. It r
 "shown now" value above the cap and any result outside 0 – 999,999,900. Wages are not stored as
 one number, so nothing else is written.
 
+## Become a Legend focus block
+
+Focus points sit at `0xA3E461` in the Become a Legend `data.bin`. The word order does not apply:
+the field is one unsigned byte.
+
+```
+0xA3E458  7 × u8  points spent in the seven training areas, 0..3 each
+0xA3E45F  2 × u8  zero
+0xA3E461  u8      focus points left to spend, 0..21
+0xA3E462  u8      focus points in the pool, 21 in both verified saves
+```
+
+Measured on the two supplied saves of one career (A. IWOBI, Arsenal FC, 8/8/2017):
+
+| Save | Area counters | Points left `0xA3E461` | Pool `0xA3E462` |
+| --- | --- | --- | --- |
+| `focus-0.zip` | 3 3 3 3 3 3 3 | 0 | 21 |
+| `focus-21.zip` | 0 0 0 0 0 0 0 | 21 | 21 |
+
+Two independent facts support the reading: 7 × 3 = 21 points spent in the first save, and the byte
+at `0xA3E461` is exactly the value the user reported for each save (0 and 21). Within ±0x100 of the
+offset no other byte differs, and the 1.4 MB that follows the block is identical in both files.
+The offset is relative to the extracted `data.bin`, not to the ZIP.
+
+A block is trusted only when each area counter is 0..3, the pool byte is 21 and the focus byte is
+0..21. The editor writes `0xA3E461` and nothing else. The accepted range is 0 to 21 (the pool seen
+in both saves); no larger limit is offered because none was verified.
+
+The 32-byte block at `0x30` differs between the two saves. It is not the SHA-256, SHA-1 or MD5 of
+the payload for any range tried here, so it is left exactly as imported, like the Master League
+editor does.
+
 ## Edits and export
 
-- The imported bytes are copied; only `0xA3E46C..+4` and `0xA3E47C..+4` may differ.
+- The imported bytes are copied; only `0xA3E46C..+4` and `0xA3E47C..+4` (Master League) or
+  `0xA3E461` (Become a Legend) may differ.
 - Every other byte, including the `0x30` block, must stay identical; export is refused otherwise.
 - The payload size may not change.
 - The archive is rebuilt with every other ZIP entry byte-identical.
 - The export is re-imported and both words are read back before the file is written to Downloads.
 
+## Stored session
+
+The editor keeps the active edit in its private storage, so it survives a process death:
+
+```
+session/CURRENT                            commit record, schema 3
+session/CURRENT.previous                   the previous committed record
+session/generations/<n>/working.bin        Master League working copy
+session/generations/<n>/focus-working.bin  Become a Legend working copy
+```
+
+One record describes both packages: the imported source hash and size, the Master League path,
+transfer and salary cap, the Become a Legend path, the imported focus points, the applied focus
+points, and the SHA-256 of each working copy. A new record is written and read back before
+`CURRENT` names it, and `CURRENT` is replaced by an atomic rename. A record with a missing,
+wrong-size or wrong-hash working copy is not used. On restore the Become a Legend copy must also
+read back the exact applied focus points at `0xA3E461`; otherwise the imported value is shown and
+nothing is applied. Schema 2 records (Master League only) still load. The immutable original
+snapshot is never rewritten, so revert and undo work after a restore.
+
 ## Not used
 
-Team names, staff records, player tables, the compressed tail, PES 2017 saves and Become a
-Legend data are not read or written by this editor. The currency is not stored in the save.
+Team names, staff records, player tables, the compressed tail, PES 2017 saves and every other
+Become a Legend field are not read or written by this editor. The currency is not stored in the
+save.

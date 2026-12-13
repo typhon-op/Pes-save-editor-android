@@ -19,7 +19,7 @@ export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk
 echo "sdk.dir=$ANDROID_HOME" > local.properties      # if not already present
 
-./gradlew --no-daemon :app:testDebugUnitTest   # 149 tests, 36 skip without private saves
+./gradlew --no-daemon :app:testDebugUnitTest   # 160 tests, 36 skip without private saves
 ./gradlew :app:assembleDebug                   # app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -32,7 +32,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties      # if not already present
 | --- | --- |
 | Application ID | `com.typhon.peseditor` (debug suffix `.debug`) |
 | Version | `0.1`, versionCode `9` |
-| App label | `TYphon Save Editor` |
+| App label | `Pes save editor` (`values/strings.xml`, the only locale) |
 | minSdk | 29 (Android 10) |
 | targetSdk / compileSdk | 34 |
 | Permissions | `INTERNET` only, for the GitHub update check |

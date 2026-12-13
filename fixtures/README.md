@@ -1,4 +1,12 @@
-# Private save fixtures (not committed)
+# Save fixtures
+
+## Become a Legend focus points (committed)
+
+`app/src/test/resources/bal/focus-0.zip` and `focus-21.zip` are the two archives from the supplied
+`Focus+.zip`, unmodified. They hold the same career (A. IWOBI, Arsenal FC, 8/8/2017) with 0 and 21
+focus points. `BalFocusTest` always runs on them.
+
+## Private save fixtures (not committed)
 
 The real-save tests read user save data from `fixtures/raw/`. These files are private, are
 excluded from Git, and are **not present in this checkout** — only this README is here.
