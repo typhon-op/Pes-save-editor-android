@@ -4,10 +4,10 @@
 
 | Tool | Version used | Notes |
 | --- | --- | --- |
-| JDK | 17 (Temurin 17.0.13) | AGP 8.4 requires 17+ |
-| Android SDK | Platform 34 + Build-Tools 34.0.0 | `ANDROID_HOME` must point at it |
+| JDK | 17 (Temurin 17.0.21) | AGP 8.4 needs 17 or newer |
+| Android SDK | Platform 34, Build-Tools 34.0.0 | `ANDROID_HOME` must point at it |
 | Gradle | 8.7 (wrapper included) | no global install needed |
-| OS | any | build is CPU-only, no NDK |
+| OS | any | CPU-only build, no NDK |
 
 ## Commands
 
@@ -19,61 +19,47 @@ export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk
 echo "sdk.dir=$ANDROID_HOME" > local.properties      # if not already present
 
-./gradlew :app:testDebugUnitTest     # 35 tests, must all pass
-./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:assembleRelease      # app/build/outputs/apk/release/app-release.apk
+./gradlew --no-daemon :app:testDebugUnitTest   # 149 tests, 36 skip without private saves
+./gradlew :app:assembleDebug                   # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`./gradlew --no-daemon` is useful in CI or containers.
+`--no-daemon` is useful in containers. The unit-test heap is set to 1536 MB in
+`app/build.gradle.kts`; the largest synthetic payload is about 11 MB.
+
+## App identity
+
+| Field | Value |
+| --- | --- |
+| Application ID | `com.typhon.peseditor` (debug suffix `.debug`) |
+| Version | `0.1`, versionCode `9` |
+| App label | `TYphon Save Editor` |
+| minSdk | 29 (Android 10) |
+| targetSdk / compileSdk | 34 |
+| Permissions | `INTERNET` only, for the GitHub update check |
 
 ## Signing
 
-`app/build.gradle.kts` signs release builds with `app/keystore/typhon-release.jks`
-(alias `typhon`, store/key password `typhon-release`). The key is committed on purpose so
-that every build of this project installs over the previous one and can be updated by
-anyone reproducing the APK. It is not a secret and must not be used for anything else.
+`app/build.gradle.kts` has a `release` signing config that points at
+`app/keystore/typhon-release.jks` (alias `typhon`, passwords `typhon-release`). The key is
+committed on purpose so a build installs over the previous one. It is not a secret and must not
+be used for anything else.
 
-To sign with your own key instead, replace the `signingConfigs.release` block or pass:
-
-```bash
-./gradlew :app:assembleRelease \
-  -Pandroid.injected.signing.store.file=/path/app.jks \
-  -Pandroid.injected.signing.store.password=... \
-  -Pandroid.injected.signing.key.alias=... \
-  -Pandroid.injected.signing.key.password=...
-```
-
-## Build outputs
-
-| Artifact | Size | SHA-256 |
-| --- | --- | --- |
-| `app-release.apk` (signed, minified) | 1 328 938 B | `8442eab36a9209bd281123fb511112d095c0e5f3ae6850029c5f94d8214758bf` |
-| `app-debug.apk` (debuggable) | 8 516 955 B | `1f530a75d708e5146b0e1abe97984af2d4ac3fad133f6b6bb2cf2b47b18c4933` |
-
-Verify a downloaded build:
-
-```bash
-sha256sum app-release.apk
-apksigner verify --print-certs app-release.apk
-aapt2 dump badging app-release.apk | head -3
-```
-
-## Why there is no NDK
-
-All cryptography (MT19937 key schedule, PES stream cipher, STFS SHA-1 hash chain) and all
-bit-field parsing is Kotlin/JVM. The APK contains no `lib/` directory, so it cannot pull in
-ARMv8.2 instructions or LSE atomics through native code and runs on ARMv8.0-A hardware.
-`minSdk 24` covers Android 7.0 and newer, 32- and 64-bit.
+The `releaseUnsigned` variant is the release build with `signingConfig = null`. It produces an
+APK that is not installable until it is signed with your own key.
 
 ## Project layout
 
 ```
 app/src/main/java/com/typhon/peseditor/
-  core/BitCursor.kt        bit-level reader/writer (verified port)
-  crypto/                  MT19937, PES header + stream cipher, master keys
-  pes/                     field table, player/team records, both games' layouts
-  stfs/                    Xbox 360 package parsing, extraction, in-place write, rehash
-  save/                    detector, database, edit session, comparator, Android storage
-  ui/                      Compose theme, components, screens, editor state
-app/src/test/              35 tests + C-reference fixtures; real backups in fixtures/raw (not committed)
+  MainActivity.kt            activity, file picker, update check URL
+  core/Hashing.kt            SHA-256 helper
+  export/                    MediaStore export, journal, recovery
+  save/                      import router, native format, budget block, sessions, snapshots
+  ui/                        one-screen Compose UI, state, themes, update checker
+app/src/test/java/…          149 JVM tests; private fixtures in fixtures/raw (not committed)
 ```
+
+## No native code
+
+All logic is Kotlin. The APK has no `lib/` directory, so it does not depend on ARMv8.2
+instructions or native libraries.

@@ -1,118 +1,72 @@
-# Feature compatibility matrix
+# Feature matrix
 
-Legend: **Verified** = exercised by an automated test against the decoded format;
-**Implemented** = wired end-to-end but only covered indirectly (no device test);
-**Unavailable** = the format is not decoded, so the app shows it read-only or not at all.
+Scope: **PES 2018, Xbox 360 Europe, Master League only**, on Android 10+.
 
-## Games
+Legend: **Verified** = an automated JVM test exercises it; **Implemented** = wired end to end but
+not covered by a device test; **Unavailable** = not decoded or out of scope, so it is not offered.
 
-| Feature | PES 2017 (Xbox 360 EU) | PES 2018 (Xbox 360 EU) |
-| --- | --- | --- |
-| Detect from payload | Verified (differential fixture, ≥ 80 % score) | Verified |
-| Decrypt `EDIT` payload | Verified (byte-exact) | Verified |
-| Re-encrypt / rebuild | Verified (byte-identical when unchanged) | Verified |
-| Player record stride | Verified — 188 bytes | Verified — 188 bytes |
-| Player count | 21 000 | 21 000 |
-| Team table stride | 480 bytes | 480 bytes |
-| Roster stride | 164 bytes | 164 bytes |
+## Format and import
 
-## Player editing (both games)
-
-| Field group | Status | Evidence |
-| --- | --- | --- |
-| 23 attributes (ATK, DEF, GK, dribbling … coverage) | Verified | `PesLayoutTest` compares every field with the C reference |
-| Age, height, weight, form, injury resistance | Verified | same |
-| Weak-foot accuracy / usage, strong foot | Verified | same |
-| Registered position (13 values) | Verified | same |
-| Playable roles (13) | Verified | same |
-| Playing style (18) | Verified | same |
-| Skills (27 stored bits of the 41-skill list) | Verified | same |
-| COM styles (7) | Verified | same |
-| Player name, shirt name | Verified | differential decode + round trip |
-| Skin, iris, boot id, glove id | Verified | differential decode |
-| Sleeves, socks, undershorts, ankle/wrist tape | Verified | differential decode |
-| Overall rating | Implemented (computed from verified attributes) | unit-tested digits in table |
-| Club membership | Read-only | team table is decoded, squad numbers/contracts are not |
-| Career budget, wages, contracts | Unavailable | not decoded |
-| Career statistics / trophies | Unavailable | not decoded |
-| Player growth curve | Unavailable | not decoded |
-
-## Containers
-
-| Container | Import | Inspect | Backup | Edit | Export |
-| --- | --- | --- | --- | --- | --- |
-| Xbox 360 STFS `CON `/`LIVE`/`PIRS` | Yes | Yes | Yes | Yes (same size only) | Yes, hash chain rebuilt |
-| ZIP containing a save | Yes | Yes | Yes | Yes | Yes (payload) |
-| Raw decrypted `EDIT` payload | Yes | Yes | Yes | Yes | Yes |
-| Xbox 360 `SYSTEM` / `ML` / `BAL` career containers | Yes | Container level only | Yes | No career fields | Yes (unchanged/backed up) |
-| Android native port backup ZIP | Yes | Yes | Yes | Names (verified offsets) | Yes, rebuilt ZIP |
-| Extracted native `saves/<package>` tree | Yes | Yes | Yes | Names | Yes (raw `data.bin`) |
-| Nested ZIP inside a backup ZIP | Yes (depth ≤ 3) | Yes | Yes | Yes | Yes (as raw payload) |
-
-## Android native port backups (verified on the two supplied archives)
-
-Both archives were produced by the ports' own *Back up saves* feature. Each content package
-is a plain directory (`saves/<PACKAGE>/.xcontent`, `data.inf`, `data.png`, `data.bin`);
-there is no STFS container and no RSA signature.
-
-| Feature | PES 2017 backup | PES 2018 backup |
-| --- | --- | --- |
-| ZIP signature detection + recursive traversal | Verified | Verified |
-| Packages found | 4 (`ML`, `BL`, `SYSTEM`, rotated `SYSTEM.bak`) | 3 (`ML`, `BL`, `SYSTEM`) |
-| Game from save header (version marker) | Verified — 25 → PES 2017 | Verified — 80/81/67 → PES 2018 |
-| Save type from header byte | Verified — `0x0A` ML, `0x0B` BAL, `0x10` SYSTEM | Verified |
-| Team table (base 0x50, stride 0x520) | Verified — 498 teams | Verified — 503 teams |
-| Team names / short names | Verified — `ARSENAL FC` / `ARS` | Verified — `ARSENAL FC` / `ARS` |
-| Staff/manager table (stride 632) | Verified — 535 named, `M. BOLDWIN` | Verified — 510 named |
-| Staff ↔ club binding (`club+0x1FC` id) | Verified — 497/497 ids resolve | Verified — 502/502 ids resolve |
-| Edit team name, short name, player name | Verified round trip | Verified round trip |
-| Export rebuilds the archive | Verified — re-imported and compared | Verified |
-| Untouched data preserved | Verified — only edited fields differ | Verified — no-op export byte identical |
-| Player attributes / skills | Records located read-only; attribute columns **unbound** | Same |
-| Budget, wages, contracts, career stats | Not decoded — values absent from payload under all encodings tried | Same |
-| Integrity block at 0x30 | Preserved unchanged (derivation unknown) | Preserved unchanged |
-| Accepted by the game after editing | **Not observed** — no device/game available | **Not observed** |
-
-## Career editing (Master League / Become a Legend inside a native-port package)
-
-Legend as above: Verified = exercised by an automated test on real or synthetic data;
-Calibrated = enabled only after a controlled baseline/changed comparison.
-
-| Capability | Status |
+| Feature | Status |
 | --- | --- |
-| Career package identified (ML / BAL) and opened | Verified |
-| Career club, league, season date from `data.inf` | Verified on both real backups |
-| Become a Legend career player named from `data.inf` | Verified on both real backups |
-| Career player record resolved in the player table | Implemented; the two supplied BL saves contain no name match, so the row stays empty there |
-| Numeric career field with bounds, +/−, presets, original vs modified | Calibrated |
-| **Master League Followers section** (dedicated panel, both games) | Calibrated — no built-in offset; the panel states plainly that nothing is shown until a followers field is bound |
-| Followers read → validate → edit → export → re-import → readback | Verified on both real ML payloads (`CareerFollowersTest`), with only the field's 4 bytes changing |
-| Nine training categories with progress bars | Calibrated (0–6 bounds are a proposal, shown with the observed values) |
-| Focus points, manager's trust | Calibrated |
-| Skills and playing styles | Not implemented — bit maps not established |
-| Automatic backup before the first career edit | Implemented |
-| Undo, revert field, revert all | Implemented |
-| Experimental fields locked until explicitly enabled | Implemented |
-| Export: rebuild → re-import → re-read → reject on any stray byte | Verified |
+| Native-port backup ZIP (ZIP of `saves/<package>/data.bin`) | Verified |
+| A single `data.bin` chosen directly | Verified |
+| PES 2018 version markers 67, 80, 81 | Verified |
+| PES 2017 refused with a reason | Verified |
+| Structure probe before any table is trusted | Verified |
+| PES 2018 Master League package selected automatically | Verified |
+| Become a Legend and system-data packages | Recognised, not editable |
+| Damaged, empty or unrelated archive reported with a reason | Verified |
 
-## Safety
+## Budgets
 
-| Behaviour | Status |
+| Feature | Status |
 | --- | --- |
-| Original buffer never mutated on import | Verified (`SessionRoundTripTest`) |
-| No-op export is byte-identical | Verified (both games) |
-| Export re-decrypts and re-reads every edited record | Implemented, blocks export on mismatch |
-| STFS hash chain (L1/L2/master) rebuilt | Verified on a synthetic package |
-| Header SHA-1 refreshed | Verified |
-| Size-changing write rejected | Verified |
-| RSA re-signing | **Unavailable** — needs the console keyvault |
+| Read transfer budget at `0xA3E46C` (u32 BE × 100) | Verified by unit test; real saves not present in this run |
+| Read salary cap at `0xA3E47C` (u32 BE × 100) | Same |
+| Edit transfer budget, range 0 – 999,999,900 | Verified |
+| Edit salary budget as cap − wages | Verified |
+| One budget edited without the other word | Verified |
+| Unused guard words and zero words checked before a write | Verified |
+| Out-of-range or impossible value refused, never clamped | Verified |
+| Damaged block refused instead of written | Verified |
+| Original, Draft and Applied value shown on each card | Implemented; not viewed on a device |
 
-## Android / device
+## Export and recovery
 
-| Requirement | Status |
+| Feature | Status |
 | --- | --- |
-| ARMv8.0-A safe | By construction: no native code in the APK |
-| Landscape only + rotation gate with retry | Implemented |
-| Offline, no accounts, no permissions | Manifest declares none |
-| Android 7.0+ (API 24) | Configured, not device-tested |
-| Tested on a physical device or emulator | **No** — see `VERIFICATION.md` |
+| Rebuild the archive with every other entry byte-identical | Verified |
+| Export re-imported and both words read back before writing | Verified |
+| Byte check outside the two budget words | Verified |
+| Save size must not change | Verified |
+| `0x30` integrity block preserved | Verified |
+| Write to Downloads through MediaStore with a temp file and journal | Implemented; needs a device |
+| Recovery of an interrupted export at the next start | Implemented; needs a device |
+| Session committed before in-memory state changes | Verified |
+| Session restore after process death | Implemented; restore path covered by `StorageAndSnapshotTest` and `SessionTransactionTest` |
+| Revert to the imported values | Verified at data level |
+| Immutable original snapshot, hash-checked on every use | Verified |
+| Stale or cancelled action changes nothing | Verified |
+
+## Interface
+
+| Feature | Status |
+| --- | --- |
+| One screen, cards stack in portrait and sit side by side in landscape | Implemented; not viewed on a device |
+| Ten colour themes, choice kept | Implemented |
+| Import replaces an edited save only after a confirmation | Implemented |
+| Error dialog with the import reason | Implemented |
+| GitHub update check, APK link only with a verified SHA-256 and size | Verified (checker logic) |
+| Progress overlay while busy | Implemented |
+
+## Deliberately not supported
+
+| Item | Why |
+| --- | --- |
+| PES 2017 saves | Different version markers; refused by the probe |
+| Become a Legend, career players, staff, clubs | Removed from the app; not part of this scope |
+| Player attributes, contracts, statistics | No verified byte range; not offered |
+| Currency symbol or exchange rate | The save holds no reliable currency field |
+| Salary budget written directly | It is not stored; only the cap is |
+| Signing or re-signing a console package | Out of scope |

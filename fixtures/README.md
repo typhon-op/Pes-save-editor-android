@@ -1,35 +1,41 @@
-# Real backup fixtures (not committed)
+# Private save fixtures (not committed)
 
-`fixtures/raw/` holds the two backup archives supplied for the native-port import work.
-They are **private user save data** and are deliberately excluded from Git
-(see the root `.gitignore`). They are kept in the development workspace only, so the
-regression tests in `app/src/test/java/com/typhon/peseditor/RealBackupFixtureTest.kt`
-can run whenever they are present.
+The real-save tests read user save data from `fixtures/raw/`. These files are private, are
+excluded from Git, and are **not present in this checkout** — only this README is here.
 
-```
-fixtures/raw/pes2017.zip   PES 2017 Android native port backup (11 files, 24 MB unpacked)
-fixtures/raw/pes2018.zip   PES 2018 Android native port backup (12 files, 24 MB unpacked)
-```
-
-Layout inside both archives (written by the ports' `SaveBackup`):
+## Files the tests look for
 
 ```
-saves/profiles.txt
-saves/<PACKAGE>/.xcontent      308-byte XCONTENT_DATA record
-saves/<PACKAGE>/data.inf       title + description text
-saves/<PACKAGE>/data.png       320x176 thumbnail
-saves/<PACKAGE>/data.bin       the guest save file (parsed by NativeFormat)
+fixtures/raw/pes2018.zip            PES 2018 native-port backup ZIP
+fixtures/raw/user/save1.zip         real save 1 of one career
+fixtures/raw/user/save2.zip         real save 2
+fixtures/raw/user/save3.zip         real save 3
 ```
 
-Packages: `ML00000000` (Master League), `BL00000000` (Become a Legend),
-`SYSTEM00000000` (settings) and, in the PES 2017 archive, a rotated
-`SYSTEM00000000.bak` copy.
+The tests skip, rather than fail, when a file is absent. Without them, 36 tests skip:
 
-To re-run the fixture tests, place the two ZIPs here and run:
+| File | Suites |
+| --- | --- |
+| `pes2018.zip` | `RealSaveEditorTest` (10), `FixtureStructureTest` (13), `RealBackupFixtureTest` (3), `CareerFixtureTest` (2), `CareerSeparationTest` (3), `CareerFollowersTest` (1) |
+| `user/save1.zip` … `save3.zip` | `UserSavesTest` (4) |
+
+## What the budget tests expect
+
+`UserSavesTest` checks the three words measured on the user's saves of one career:
+
+| Save | Transfer budget | Salary shown in game |
+| --- | --- | --- |
+| `save1.zip` | 67,600,200 | 31,560,600 |
+| `save2.zip` | 47,335,800 | 74,613,400 |
+| `save3.zip` | 47,335,800 | 72,613,400 |
+
+All three have the same salary cap word, 145,883,800. See
+[`docs/SAVE_FORMAT.md`](../docs/SAVE_FORMAT.md).
+
+## Running them
+
+Place the files in `fixtures/raw/` and run:
 
 ```
-./gradlew :app:testDebugUnitTest --tests 'com.typhon.peseditor.RealBackupFixtureTest'
+./gradlew :app:testDebugUnitTest --tests 'com.typhon.peseditor.UserSavesTest'
 ```
-
-The tests skip (rather than fail) when the archives are absent, so a clean clone still
-builds and tests without any user data.

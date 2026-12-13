@@ -117,6 +117,12 @@ class BudgetState(
     private fun draftTransfer(): Long? =
         parse(transferDraft)?.takeIf { it in 0..MlBudget.MAX }
 
+    /** The transfer draft as a value, or null when the field is empty or unusable. */
+    fun draftTransferValue(): Long? = draftTransfer()
+
+    /** The salary cap the drafts ask for, or null when the salary drafts are unusable. */
+    fun draftCapValue(): Long? = draftCap()
+
     /** The cap the drafts ask for, or the current cap when the salary fields are empty. */
     private fun draftCap(): Long? {
         val start = original ?: return null
@@ -518,7 +524,7 @@ class BudgetState(
     /** Re-imports the export and checks both words and every other byte. */
     private fun verify(bytes: ByteArray): String? {
         val current = pkg ?: return "No save loaded"
-        val start = original ?: return "No budget block"
+        if (original == null) return "No budget block"
         val expected = applied ?: return "No applied values"
         val replacement = working ?: current.bytes
         backup?.verifyArchive(bytes, mapOf(current.dataPath to replacement))?.let { return it }

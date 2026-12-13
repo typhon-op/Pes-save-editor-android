@@ -309,7 +309,13 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
     GlassPanel(modifier, accent = pal.accent, glow = state.canSave) {
         SectionHeader("Transfer budget", "Stored directly in the save", pal.accent)
         Spacer(Modifier.height(10.dp))
-        ValueLine("Current in save", current?.transfer, pal.text)
+        ValueStates(
+            caption = null,
+            original = current?.transfer,
+            draft = state.draftTransferValue(),
+            applied = state.applied?.transfer,
+            accent = pal.accent
+        )
         Spacer(Modifier.height(10.dp))
         NumberInput(
             label = "New transfer budget",
@@ -347,9 +353,13 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
             color = pal.textMuted
         )
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            InfoPill("Salary cap in save", current?.salaryCap, pal.text)
-        }
+        ValueStates(
+            caption = "Salary cap",
+            original = current?.salaryCap,
+            draft = state.draftCapValue(),
+            applied = state.applied?.salaryCap,
+            accent = pal.accentAlt
+        )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             NumberInput(
@@ -528,32 +538,52 @@ private fun NumberInput(
 }
 
 @Composable
-private fun ValueLine(label: String, value: Long?, color: Color) {
+private fun ValueStates(
+    caption: String?,
+    original: Long?,
+    draft: Long?,
+    applied: Long?,
+    accent: Color
+) {
     val pal = LocalPalette.current
-    Row(verticalAlignment = Alignment.Bottom) {
-        Text(
-            label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = pal.textMuted
-        )
-        Spacer(Modifier.weight(1f))
-        Text(
-            value?.let { formatMoney(it) } ?: "—",
-            style = NumberStyle.copy(fontSize = 18.sp),
-            color = color
-        )
+    Column {
+        if (!caption.isNullOrBlank()) {
+            Text(
+                caption.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = pal.textMuted
+            )
+            Spacer(Modifier.height(5.dp))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StateValue("Original", original, pal.textMuted, Modifier.weight(1f))
+            StateValue("Draft", draft, accent, Modifier.weight(1f))
+            StateValue("Applied", applied, pal.text, Modifier.weight(1f))
+        }
     }
 }
 
 @Composable
-private fun InfoPill(label: String, value: Long?, color: Color) {
+private fun StateValue(label: String, value: Long?, color: Color, modifier: Modifier) {
     val pal = LocalPalette.current
-    Column {
-        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = pal.textFaint)
+    Column(
+        modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(pal.panelHigh.copy(alpha = 0.55f))
+            .padding(horizontal = 9.dp, vertical = 6.dp)
+    ) {
+        Text(
+            label.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+            color = pal.textFaint,
+            maxLines = 1
+        )
         Text(
             value?.let { formatMoney(it) } ?: "—",
             style = NumberStyle.copy(fontSize = 13.sp),
-            color = color
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

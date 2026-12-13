@@ -15,13 +15,6 @@ data class SaveEntry(
     val modified: Long
 )
 
-data class BackupEntry(
-    val file: File,
-    val originalName: String,
-    val createdAt: Long,
-    val size: Long
-)
-
 /**
  * File-system side of the editor: imports, atomic exports, backups and the change journal.
  * Everything stays inside the app's private storage except files the user explicitly exports.
@@ -121,25 +114,6 @@ class SaveStore(private val context: Context) {
             output.write(bytes)
             output.flush()
         }
-    }
-
-    fun listBackups(): List<BackupEntry> = backupsDir.listFiles()
-        ?.filter { it.isFile }
-        ?.sortedByDescending { it.lastModified() }
-        ?.map {
-            BackupEntry(
-                file = it,
-                originalName = it.name.substringBeforeLast('-'),
-                createdAt = it.lastModified(),
-                size = it.length()
-            )
-        } ?: emptyList()
-
-    fun restoreBackup(backup: File, name: String): File {
-        val target = File(savesDir, uniqueName(name))
-        backup.copyTo(target, overwrite = true)
-        log("Restored backup ${backup.name} as ${target.name}")
-        return target
     }
 
     fun log(line: String) {
