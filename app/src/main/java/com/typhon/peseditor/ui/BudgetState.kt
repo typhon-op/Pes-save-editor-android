@@ -114,17 +114,12 @@ class BudgetState(
 
     private fun parse(text: String): Long? = text.trim().replace(",", "").toLongOrNull()
 
-    private fun draftTransfer(): Long? =
+    /** The transfer draft as a value, or null when the field is empty or unusable. */
+    fun draftTransfer(): Long? =
         parse(transferDraft)?.takeIf { it in 0..MlBudget.MAX }
 
-    /** The transfer draft as a value, or null when the field is empty or unusable. */
-    fun draftTransferValue(): Long? = draftTransfer()
-
-    /** The salary cap the drafts ask for, or null when the salary drafts are unusable. */
-    fun draftCapValue(): Long? = draftCap()
-
     /** The cap the drafts ask for, or the current cap when the salary fields are empty. */
-    private fun draftCap(): Long? {
+    fun draftCap(): Long? {
         val start = original ?: return null
         return when {
             salaryCurrentDraft.isBlank() && salaryNewDraft.isBlank() -> start.salaryCap
@@ -133,7 +128,7 @@ class BudgetState(
     }
 
     /** The cap implied by the salary drafts. Null when a salary draft is unusable. */
-    fun plannedCap(): Long? {
+    private fun plannedCap(): Long? {
         val start = original ?: return null
         val current = parse(salaryCurrentDraft) ?: return null
         val wanted = parse(salaryNewDraft) ?: return null

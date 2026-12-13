@@ -45,7 +45,7 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Recovery of an interrupted export at the next start | Implemented; needs a device |
 | Session committed before in-memory state changes | Verified |
 | Session restore after process death | Implemented; restore path covered by `StorageAndSnapshotTest` and `SessionTransactionTest` |
-| Revert to the imported values | Verified at data level |
+| Revert to the imported values | Implemented; the screen action is not unit-tested, but the imported payload and snapshot it returns to are |
 | Immutable original snapshot, hash-checked on every use | Verified |
 | Stale or cancelled action changes nothing | Verified |
 

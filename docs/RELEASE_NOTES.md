@@ -28,7 +28,8 @@ the app. The earlier release notes are obsolete and were removed from this file.
 - Dead backup restore code in `SaveStore` was removed. It had no caller; recovery uses the
   immutable snapshot store and the session store. Backup writing is unchanged.
 - Six new budget tests cover export and re-import, exact values, editing one budget without the
-  other, preservation of every unauthorized byte, and revert with snapshot integrity.
+  other, preservation of every unauthorized byte, and the imported payload and stored snapshot
+  staying unchanged.
 - Each budget card now shows Original, Draft and Applied values side by side.
 
 ### Tests

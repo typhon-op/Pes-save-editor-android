@@ -220,7 +220,7 @@ class BudgetRoundTripTest {
     }
 
     @Test
-    fun `revert keeps the imported bytes and the snapshot is unchanged`() {
+    fun `the imported payload and the stored snapshot stay unchanged`() {
         val root = kotlin.io.path.createTempDirectory("typhon-budget").toFile()
         val snapshots = SnapshotStore(root)
         val archive = backupZip(payload())
@@ -229,19 +229,15 @@ class BudgetRoundTripTest {
         val pkg = source.primary()
         val imported = pkg.bytes.copyOf()
 
-        val modified = pkg.bytes.copyOf()
-        assertTrue(MlBudget.write(modified, 1_000_000L, 2_000_000L))
-        assertFalse(imported.contentEquals(modified))
-
-        // A revert drops the working copy: the imported payload still reads the old values.
+        // A revert returns to these bytes, so they must still read the imported values.
         assertEquals(MlBudget.Values(transfer, salaryCap), MlBudget.read(imported))
         // The stored original archive is unchanged and still verifies by hash and size.
         assertArrayEquals(archive, snapshots.bytes(snapshot.id, archive.size.toLong()))
         assertEquals(SnapshotStore.Status.OK, snapshots.verify(snapshot.id, archive.size.toLong()))
 
-        // Reopening the stored snapshot gives back the same budgets.
+        // Reopening the stored snapshot gives back the same payload bytes and budgets.
         val reopened = open(snapshots.bytes(snapshot.id, archive.size.toLong()))
-        assertEquals(MlBudget.Values(transfer, salaryCap), MlBudget.read(reopened.primary().bytes))
+        assertArrayEquals(imported, reopened.primary().bytes)
     }
 
     @Test

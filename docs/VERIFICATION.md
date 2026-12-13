@@ -50,7 +50,7 @@ on a user save:
 | `editing one budget leaves the other word and every other byte alone` | PASS — changed bytes inside one word range only |
 | `salary cap follows the shown salary and keeps the wage bill` | PASS — cap moves by the same amount as the shown salary |
 | `unauthorized bytes and archive entries survive the export` | PASS — only budget bytes differ, other ZIP entries byte-identical, `0x30` block equal |
-| `revert keeps the imported bytes and the snapshot is unchanged` | PASS — stored archive re-verifies by SHA-256 and reads the old values |
+| `the imported payload and the stored snapshot stay unchanged` | PASS — stored archive re-verifies by SHA-256, and reopening it gives byte-identical payload and the old values |
 | `a damaged budget block is refused instead of written` | PASS — `read` is null, `write` is false |
 
 ## Skipped tests and the exact missing files
@@ -78,3 +78,4 @@ for this run.
 | Reading and writing a real PES 2018 save | The private user saves are not present |
 | Acceptance of an edited save by PES 2018 | Needs the game |
 | The Original / Draft / Applied panels on screen | Not launched; checked by source review only |
+| The SAVE CHANGES and REVERT actions | The screen was not launched; only the underlying save, session and snapshot calls are unit-tested |

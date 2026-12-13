@@ -78,8 +78,8 @@ word 145,883,800 while the game shows three different salaries.
 
 - `BudgetRoundTripTest` (6, new) — synthetic save-shaped payload: export → re-import → exact
   values, one budget edited without the other, salary cap from the shown salary, every
-  unauthorized byte and archive entry preserved, revert and snapshot integrity, damaged block
-  refused.
+  unauthorized byte and archive entry preserved, imported payload and stored snapshot unchanged,
+  damaged block refused.
 - `MlBudgetTest` (5) — offsets, scaling, the cap arithmetic and every refusal path.
 - `SessionTransactionTest` (9), `SessionCoordinatorTest` (7), `ExportJournalDurabilityTest` (7),
   `MediaExportTest` (16), `UpdateCheckerTest` (9), `StorageAndSnapshotTest` (7) — durability,

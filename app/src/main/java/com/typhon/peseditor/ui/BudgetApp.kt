@@ -312,7 +312,7 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
         ValueStates(
             caption = null,
             original = current?.transfer,
-            draft = state.draftTransferValue(),
+            draft = state.draftTransfer(),
             applied = state.applied?.transfer,
             accent = pal.accent
         )
@@ -356,7 +356,7 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
         ValueStates(
             caption = "Salary cap",
             original = current?.salaryCap,
-            draft = state.draftCapValue(),
+            draft = state.draftCap(),
             applied = state.applied?.salaryCap,
             accent = pal.accentAlt
         )
