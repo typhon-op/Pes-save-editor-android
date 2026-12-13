@@ -15,8 +15,19 @@
 | Signed | No. `apksigner verify` reports `DOES NOT VERIFY` and no signature files are in the archive. Android will not install it until it is signed. |
 
 The APK is the `releaseUnsigned` build of that commit: R8 minified, not debuggable, and never
-signed. It was not attached to a GitHub release. No real-save or in-game test was done, because
+signed. It was not attached to a GitHub release. The bytes are in the GitHub `main` branch and as
+a mirrored file on the Gofile page above. No real-save or in-game test was done, because
 the private fixtures are absent and no device was used.
+
+## Download links
+
+| Link | Direct download |
+| --- | --- |
+| `https://github.com/typhon-op/Save-editor/raw/main/release/pes2018_ml_budget_editor_unsigned.apk` | Yes. This is the direct download. |
+| `https://gofile.io/d/tbCNLjQy` | No. This is a public file page only. |
+
+The Gofile mirror is a public file page. It cannot give a cold direct download link: the store
+URL needs a token and a cookie from the open page. Use the GitHub raw link for a direct download.
 
 ## Rebuilding
 
