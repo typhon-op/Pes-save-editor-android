@@ -78,6 +78,9 @@ class SaveStore(private val context: Context) {
     }
 
     /** Reads a document chosen through the storage access framework. */
+    /** Free bytes in private storage. Used for the pre-write checks. */
+    fun usableBytes(): Long = context.filesDir.usableSpace
+
     fun readUri(uri: Uri): ByteArray = context.contentResolver.openInputStream(uri).use { input ->
         requireNotNull(input) { "The selected document could not be opened." }
         input.readBytes()

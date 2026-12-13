@@ -41,13 +41,7 @@ import kotlin.math.min
 @Composable
 fun StadiumBackdrop(accent: Color) {
     val pal = LocalPalette.current
-    val transition = rememberInfiniteTransition(label = "stadium")
-    val sweep by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Restart),
-        label = "sweep"
-    )
+    val sweep = 0.5f
     Canvas(Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height

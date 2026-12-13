@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "versionCode": 9,
+  "versionName": "0.1",
+  "apk": "pes2018_ml_budget_editor_unsigned.apk",
+  "sha256": "9f6e0ebf8547d47d91855e37eee0f4409169baf21bf71bf54b13019dbad59199",
+  "size": 1928714,
+  "unsigned": true,
+  "minSdk": 29,
+  "targetSdk": 34
+}

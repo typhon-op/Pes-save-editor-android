@@ -97,6 +97,46 @@ class NativeBackup(
         }
         return out.toByteArray()
     }
+
+    /**
+     * Compares an exported ZIP with the imported one: entry names, order, directory status,
+     * uncompressed size and content. Edited entries must equal [replacements].
+     * Returns null when the archive matches, or a short reason.
+     */
+    fun verifyArchive(exported: ByteArray, replacements: Map<String, ByteArray>): String? {
+        if (!archive) return null
+        val actual = ArrayList<Triple<String, Boolean, ByteArray>>()
+        try {
+            ZipInputStream(ByteArrayInputStream(exported)).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    val content = if (entry.isDirectory) ByteArray(0) else zip.readBytes()
+                    actual.add(Triple(entry.name.replace('\\', '/'), entry.isDirectory, content))
+                    zip.closeEntry()
+                }
+            }
+        } catch (e: Exception) {
+            return "The exported archive is not a readable ZIP (${e.message})."
+        }
+        if (actual.size != entries.size) {
+            return "The export has ${actual.size} archive entries, expected ${entries.size}."
+        }
+        for (i in entries.indices) {
+            val want = entries[i]
+            val got = actual[i]
+            if (want.name != got.first) return "Archive entry ${i + 1} was renamed."
+            if (want.directory != got.second) return "Archive entry ${want.name} changed type."
+            if (want.directory) continue
+            val expected = replacements[want.name] ?: want.bytes
+            if (expected.size != got.third.size) {
+                return "Archive entry ${want.name} changed size."
+            }
+            if (!expected.contentEquals(got.third)) {
+                return "Archive entry ${want.name} changed content."
+            }
+        }
+        return null
+    }
 }
 
 /** An editing session over one package inside an imported backup. */

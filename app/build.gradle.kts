@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "com.typhon.peseditor"
-        minSdk = 24
+        minSdk = 29
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.5.0"
+        versionCode = 9
+        versionName = "0.1"
 
         // Pure Kotlin: no NDK, no native libraries. The generated APK therefore runs on
         // any ARMv8.0-A (and ARMv7) Android device without ARMv8.2/LSE requirements.

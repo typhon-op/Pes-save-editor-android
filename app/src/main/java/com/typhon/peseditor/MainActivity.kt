@@ -8,15 +8,24 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.typhon.peseditor.export.ExportJournal
+import com.typhon.peseditor.export.MediaExport
+import com.typhon.peseditor.export.MediaStoreGateway
 import com.typhon.peseditor.save.SaveStore
+import com.typhon.peseditor.save.SessionStore
+import com.typhon.peseditor.save.SnapshotStore
 import com.typhon.peseditor.ui.BudgetState
 import com.typhon.peseditor.ui.ThemeStore
 import com.typhon.peseditor.ui.TyphonRoot
 import com.typhon.peseditor.ui.UpdateChecker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
@@ -24,11 +33,35 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val store = SaveStore(applicationContext)
         val themeStore = ThemeStore(applicationContext)
+        val snapshots = SnapshotStore(applicationContext.filesDir)
+        val sessions = SessionStore(applicationContext.filesDir)
+        val journal = ExportJournal(File(applicationContext.filesDir, "session/export-journal.json"))
+        val exporter = MediaExport(
+            gateway = MediaStoreGateway(applicationContext),
+            journal = journal,
+            appPackage = applicationContext.packageName
+        )
 
         setContent {
             val scope = rememberCoroutineScope()
-            val state = remember { BudgetState(store, scope, themeStore) }
+            val state = remember {
+                BudgetState(
+                    store = store,
+                    scope = scope,
+                    themeStore = themeStore,
+                    snapshots = snapshots,
+                    sessions = sessions,
+                    exporter = exporter,
+                    availableBytes = { store.usableBytes() }
+                )
+            }
             val context = LocalContext.current
+
+            LaunchedEffect(Unit) {
+                state.restoreSession()
+                val recovery = withContext(Dispatchers.IO) { exporter.recover() }
+                state.reportRecovery(recovery)
+            }
 
             val openUrl: (String) -> Unit = { url ->
                 runCatching {
@@ -46,12 +79,6 @@ class MainActivity : ComponentActivity() {
                 if (uri != null) state.importFromUri(uri, queryDisplayName(uri))
             }
 
-            val exportLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.CreateDocument("application/octet-stream")
-            ) { uri: Uri? ->
-                if (uri != null) state.exportToUri(uri)
-            }
-
             TyphonRoot(
                 state = state,
                 onImport = {
@@ -64,11 +91,7 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 },
-                onExport = {
-                    val base = state.sourceName?.substringBeforeLast('.') ?: "PES2018-ML"
-                    val extension = if (state.backup?.archive == true) "zip" else "bin"
-                    exportLauncher.launch("${base.ifBlank { "PES2018-ML" }}-TYPHON.$extension")
-                },
+                onExport = { state.exportToDownloads() },
                 onGithub = { openUrl(UpdateChecker.REPO_URL) },
                 onOpenUrl = openUrl
             )

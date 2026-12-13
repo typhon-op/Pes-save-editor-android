@@ -189,10 +189,10 @@ fun TyphonRoot(
 private fun updateMessage(result: UpdateChecker.Result?): String = when (result) {
     null -> "No answer from GitHub."
     is UpdateChecker.Result.Available ->
-        "An update is available. GitHub release ${result.release.version}. " +
+        "An update is available. GitHub release ${result.release.name}. " +
             "This app is ${result.installed}."
     is UpdateChecker.Result.UpToDate ->
-        "You are up to date. GitHub release ${result.release.version}. " +
+        "You are up to date. GitHub release ${result.release.name}. " +
             "This app is ${result.installed}."
     is UpdateChecker.Result.NoRelease ->
         "GitHub has no published release yet. This app is ${result.installed}."
@@ -337,6 +337,12 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Currency: unknown. The save stores no reliable currency field.",
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textMuted
+        )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             InfoPill("Salary cap in save", current?.salaryCap, pal.text)
@@ -344,7 +350,7 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             NumberInput(
-                label = "Salary shown now",
+                label = "Current Salary Budget shown in Master League",
                 value = state.salaryCurrentDraft,
                 enabled = state.budgetsReadable,
                 onChange = { state.salaryCurrentDraft = it },
@@ -549,4 +555,4 @@ private fun InfoPill(label: String, value: Long?, color: Color) {
     }
 }
 
-private fun formatMoney(value: Long): String = "€" + "%,d".format(value)
+private fun formatMoney(value: Long): String = "%,d".format(value)
