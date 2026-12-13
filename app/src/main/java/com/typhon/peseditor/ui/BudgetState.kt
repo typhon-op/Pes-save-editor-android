@@ -15,11 +15,15 @@ import com.typhon.peseditor.save.NativePackage
 import com.typhon.peseditor.save.NativeSaveType
 import com.typhon.peseditor.save.SaveImporter
 import com.typhon.peseditor.save.SaveStore
+import com.typhon.peseditor.save.SessionCoordinator
 import com.typhon.peseditor.save.SessionStore
 import com.typhon.peseditor.save.SnapshotStore
+import com.typhon.peseditor.save.StaleOperationException
 import com.typhon.peseditor.save.StoragePlan
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -41,6 +45,9 @@ class BudgetState(
     private val exporter: MediaExport? = null,
     private val availableBytes: () -> Long = { Long.MAX_VALUE }
 ) {
+    /** Serializes import, save, revert, restore and export. */
+    private val coordinator = SessionCoordinator(sessions)
+
     var theme by mutableStateOf(themeStore.load())
 
     var backup by mutableStateOf<NativeBackup?>(null)
@@ -145,11 +152,18 @@ class BudgetState(
     }
 
     fun importFromUri(uri: Uri, name: String?) {
+        val ticket = coordinator.ticket("import")
         scope.launch {
             busy = "Reading save"
             try {
                 val bytes = withContext(Dispatchers.IO) { store.readUri(uri) }
-                open(bytes, name ?: "save.zip", uri.toString())
+                coordinator.execute(ticket) { generation ->
+                    open(bytes, name ?: "save.zip", uri.toString(), generation, ticket)
+                }
+            } catch (e: StaleOperationException) {
+                lastError = "A newer action replaced this import. Nothing was changed."
+            } catch (e: CancellationException) {
+                banner = "The import was cancelled. Nothing was changed."
             } catch (e: Exception) {
                 lastError = e.message ?: "Import failed"
             } finally {
@@ -159,10 +173,18 @@ class BudgetState(
     }
 
     fun openFile(file: File) {
+        val ticket = coordinator.ticket("open")
         scope.launch {
             busy = "Reading save"
             try {
-                open(withContext(Dispatchers.IO) { file.readBytes() }, file.name)
+                val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                coordinator.execute(ticket) { generation ->
+                    open(bytes, file.name, null, generation, ticket)
+                }
+            } catch (e: StaleOperationException) {
+                lastError = "A newer action replaced this import. Nothing was changed."
+            } catch (e: CancellationException) {
+                banner = "The import was cancelled. Nothing was changed."
             } catch (e: Exception) {
                 lastError = "Could not read ${file.name}: ${e.message}"
             } finally {
@@ -171,7 +193,14 @@ class BudgetState(
         }
     }
 
-    private suspend fun open(bytes: ByteArray, name: String, uri: String? = null) {
+    /** Reads, snapshots and commits a new session under the coordinator ticket. */
+    private suspend fun open(
+        bytes: ByteArray,
+        name: String,
+        uri: String?,
+        generation: Long,
+        ticket: SessionCoordinator.Ticket
+    ) {
         requireImportSpace(bytes.size.toLong())
         val outcome = withContext(Dispatchers.Default) { SaveImporter.import(bytes, name) }
         if (outcome !is ImportOutcome.Native) {
@@ -189,30 +218,67 @@ class BudgetState(
         val snapshot = snapshots?.let { storeSnapshot ->
             withContext(Dispatchers.IO) { storeSnapshot.save(bytes, name) }
         }
-        backup = outcome.backup
-        pkg = master
-        sourceName = name
-        sourceUri = uri
-        snapshotId = snapshot?.id
-        sourceBytesSize = bytes.size.toLong()
-        payloadSize = master.bytes.size.toLong()
-        recovered = false
-        original = values
-        applied = null
-        working = null
-        transferDraft = values?.transfer?.toString().orEmpty()
-        salaryCurrentDraft = ""
-        salaryNewDraft = ""
-        lastExported = null
-        persistSession(isApplied = false, workingBytes = null)
-        banner = if (values != null) {
-            "${master.save.header.gameLabel} Master League loaded"
-        } else {
-            "The budget block was not recognised in this save."
+        // Cancelling before this line leaves the stored session exactly as it was.
+        ticket.throwIfCancelled()
+
+        fun publish() {
+            backup = outcome.backup
+            pkg = master
+            sourceName = name
+            sourceUri = uri
+            snapshotId = snapshot?.id
+            sourceBytesSize = bytes.size.toLong()
+            payloadSize = master.bytes.size.toLong()
+            recovered = false
+            original = values
+            applied = null
+            working = null
+            transferDraft = values?.transfer?.toString().orEmpty()
+            salaryCurrentDraft = ""
+            salaryNewDraft = ""
+            lastExported = null
+            banner = if (values != null) {
+                "${master.save.header.gameLabel} Master League loaded"
+            } else {
+                "The budget block was not recognised in this save."
+            }
+        }
+
+        val store = sessions
+        if (store == null || snapshot == null) {
+            publish()
+            return
+        }
+        val record = SessionStore.Session(
+            sourceSha256 = snapshot.id,
+            sourceSize = bytes.size.toLong(),
+            sourceName = name,
+            sourceUri = uri,
+            archive = outcome.backup.archive,
+            packagePath = master.dataPath,
+            payloadSize = master.bytes.size.toLong(),
+            transfer = values?.transfer ?: 0L,
+            salaryCap = values?.salaryCap ?: 0L,
+            workingSha256 = null,
+            applied = false,
+            updatedAt = System.currentTimeMillis()
+        )
+        coordinator.commitSection {
+            val result = withContext(Dispatchers.IO) { store.commit(generation, record, null) }
+            publish()
+            if (result is SessionStore.Outcome.Unconfirmed) {
+                banner = "Save loaded, but the storage did not confirm the session record. " +
+                    "It will be checked at the next start."
+            }
         }
     }
 
-    /** Applies the drafts to the in-memory working copy. Nothing is written to disk. */
+    /**
+     * Applies the drafts to a new working copy and commits it.
+     *
+     * In-memory state changes only after the session record was replaced. A cancelled or stale
+     * save therefore never looks committed.
+     */
     fun saveChanges() {
         val current = pkg ?: return
         val start = original ?: run {
@@ -246,10 +312,62 @@ class BudgetState(
             lastError = "The edited values did not read back. Nothing was changed."
             return
         }
-        working = payload
-        applied = check
-        persistSession(isApplied = true, workingBytes = payload)
-        banner = "Changes applied in memory · press EXPORT SAVE"
+        val hash = Hashing.sha256(payload)
+        val ticket = coordinator.ticket("save")
+        // Set the flag before the coroutine starts so a second tap cannot issue a newer ticket
+        // that rejects this save as stale.
+        busy = "Saving changes"
+        scope.launch {
+            try {
+                coordinator.execute(ticket) { generation ->
+                    val record = SessionStore.Session(
+                        sourceSha256 = snapshotId ?: "",
+                        sourceSize = sourceBytesSize,
+                        sourceName = sourceName ?: "save.zip",
+                        sourceUri = sourceUri,
+                        archive = backup?.archive == true,
+                        packagePath = current.dataPath,
+                        payloadSize = payload.size.toLong(),
+                        transfer = check.transfer,
+                        salaryCap = check.salaryCap,
+                        workingSha256 = hash,
+                        applied = true,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    val store = sessions
+                    if (store != null && snapshotId != null) {
+                        coordinator.commitSection {
+                            val outcome = withContext(Dispatchers.IO) {
+                                store.commit(generation, record, payload)
+                            }
+                            working = payload
+                            applied = check
+                            banner = when (outcome) {
+                                is SessionStore.Outcome.Committed ->
+                                    "Changes applied in memory · press EXPORT SAVE"
+                                is SessionStore.Outcome.Unconfirmed ->
+                                    "Changes saved, but the storage did not confirm the commit. " +
+                                        "It will be checked at the next start."
+                            }
+                        }
+                    } else {
+                        withContext(NonCancellable) {
+                            working = payload
+                            applied = check
+                            banner = "Changes applied in memory · press EXPORT SAVE"
+                        }
+                    }
+                }
+            } catch (e: StaleOperationException) {
+                lastError = "A newer action replaced this save. Nothing was saved."
+            } catch (e: CancellationException) {
+                banner = "The save was cancelled before it was committed."
+            } catch (e: Exception) {
+                lastError = e.message ?: "The save could not be stored. Nothing was changed."
+            } finally {
+                busy = null
+            }
+        }
     }
 
     /** MediaStore Downloads is the only export route. */
@@ -265,52 +383,59 @@ class BudgetState(
         }
         val base = (sourceName ?: "PES2018-ML").substringBeforeLast('.').ifBlank { "PES2018-ML" }
         val extension = if (backup?.archive == true) "zip" else "bin"
+        val ticket = coordinator.ticket("export")
         scope.launch {
             busy = "Rebuilding save"
             try {
-                val start = original ?: run {
-                    lastError = "The budget block was not recognised, so nothing can be exported."
-                    return@launch
-                }
-                snapshots?.let { snapshotStore ->
-                    val id = snapshotId ?: return@launch
-                    withContext(Dispatchers.IO) {
-                        snapshotStore.bytes(id, sourceBytesSize)
+                coordinator.execute(ticket) {
+                    if (original == null) {
+                        lastError = "The budget block was not recognised, so nothing can be exported."
+                        return@execute
+                    }
+                    snapshots?.let { snapshotStore ->
+                        val id = snapshotId ?: return@execute
+                        withContext(Dispatchers.IO) {
+                            snapshotStore.bytes(id, sourceBytesSize)
+                        }
+                    }
+                    val source = backup ?: return@execute
+                    val expected = withContext(Dispatchers.Default) {
+                        if (source.archive) source.rebuild(mapOf(current.dataPath to payload)) else payload
+                    }
+                    val issue = withContext(Dispatchers.Default) { verify(expected) }
+                    if (issue != null) {
+                        lastError = issue
+                        return@execute
+                    }
+                    val plan = StoragePlan.check(
+                        StoragePlan.Stage.VERIFY,
+                        snapshotBytes = sourceBytesSize,
+                        workingBytes = payload.size.toLong(),
+                        archiveBytes = expected.size.toLong(),
+                        snapshots = snapshots?.list()?.size ?: 1,
+                        available = availableBytes()
+                    )
+                    if (!plan.ok) {
+                        lastError = plan.message
+                        return@execute
+                    }
+                    val result = withContext(Dispatchers.IO) {
+                        runner.export(expected, "$base-TYPHON", extension)
+                    }
+                    when (result) {
+                        is ExportResult.Published -> {
+                            lastExported = sourceName
+                            banner = result.message
+                        }
+                        is ExportResult.Failed -> lastError = result.message
+                        is ExportResult.Refused -> lastError = result.message
+                        ExportResult.Nothing -> lastError = "The export did not start."
                     }
                 }
-                val source = backup ?: return@launch
-                val expected = withContext(Dispatchers.Default) {
-                    if (source.archive) source.rebuild(mapOf(current.dataPath to payload)) else payload
-                }
-                val issue = withContext(Dispatchers.Default) { verify(expected) }
-                if (issue != null) {
-                    lastError = issue
-                    return@launch
-                }
-                val plan = StoragePlan.check(
-                    StoragePlan.Stage.VERIFY,
-                    snapshotBytes = sourceBytesSize,
-                    workingBytes = payload.size.toLong(),
-                    archiveBytes = expected.size.toLong(),
-                    snapshots = snapshots?.list()?.size ?: 1,
-                    available = availableBytes()
-                )
-                if (!plan.ok) {
-                    lastError = plan.message
-                    return@launch
-                }
-                val result = withContext(Dispatchers.IO) {
-                    runner.export(expected, "$base-TYPHON", extension)
-                }
-                when (result) {
-                    is ExportResult.Published -> {
-                        lastExported = sourceName
-                        banner = result.message
-                    }
-                    is ExportResult.Failed -> lastError = result.message
-                    is ExportResult.Refused -> lastError = result.message
-                    ExportResult.Nothing -> lastError = "The export did not start."
-                }
+            } catch (e: StaleOperationException) {
+                lastError = "A newer action replaced this export. Nothing was exported."
+            } catch (e: CancellationException) {
+                banner = "The export was cancelled."
             } catch (e: Exception) {
                 lastError = "Export failed: ${e.message}"
             } finally {
@@ -321,52 +446,67 @@ class BudgetState(
 
     /** Restores an unfinished session after a process death. */
     fun restoreSession() {
-        val sessions = sessions ?: return
-        val loaded = sessions.load()
-        if (loaded is SessionStore.Load.Rejected) {
-            banner = loaded.reason
-            return
-        }
-        if (loaded !is SessionStore.Load.Ok) return
-        val session = loaded.session
+        val store = sessions ?: return
+        val ticket = coordinator.ticket("restore")
         scope.launch {
             busy = "Restoring session"
             try {
-                val snapshotBytes = withContext(Dispatchers.IO) {
-                    sessions.snapshotStore.bytes(session.sourceSha256, session.sourceSize)
-                }
-                val outcome = withContext(Dispatchers.Default) {
-                    SaveImporter.import(snapshotBytes, session.sourceName)
-                }
-                if (outcome !is ImportOutcome.Native) {
-                    banner = "The interrupted session could not be restored."
-                    return@launch
-                }
-                val master = outcome.backup.packageFor(session.packagePath)
-                    ?: outcome.backup.packages.firstOrNull {
-                        it.saveType == NativeSaveType.MASTER_LEAGUE && !it.backupCopy
+                coordinator.execute(ticket) {
+                    when (val loaded = withContext(Dispatchers.IO) { store.load() }) {
+                        is SessionStore.Load.Rejected -> banner = loaded.reason
+                        SessionStore.Load.Empty -> Unit
+                        is SessionStore.Load.Ok -> {
+                            val session = loaded.session
+                            val snapshotBytes = withContext(Dispatchers.IO) {
+                                store.snapshotStore.bytes(session.sourceSha256, session.sourceSize)
+                            }
+                            val outcome = withContext(Dispatchers.Default) {
+                                SaveImporter.import(snapshotBytes, session.sourceName)
+                            }
+                            if (outcome !is ImportOutcome.Native) {
+                                banner = "The interrupted session could not be restored."
+                                return@execute
+                            }
+                            val master = outcome.backup.packageFor(session.packagePath)
+                                ?: outcome.backup.packages.firstOrNull {
+                                    it.saveType == NativeSaveType.MASTER_LEAGUE && !it.backupCopy
+                                }
+                            if (master == null) {
+                                banner = "The interrupted session has no Master League save."
+                                return@execute
+                            }
+                            backup = outcome.backup
+                            pkg = master
+                            sourceName = session.sourceName
+                            sourceUri = session.sourceUri
+                            snapshotId = session.sourceSha256
+                            original = MlBudget.read(master.bytes)
+                            transferDraft = session.transfer.toString()
+                            salaryCurrentDraft = ""
+                            salaryNewDraft = ""
+                            sourceBytesSize = session.sourceSize
+                            payloadSize = session.payloadSize
+                            applied = if (session.applied) {
+                                MlBudget.Values(session.transfer, session.salaryCap)
+                            } else null
+                            working = if (session.applied && session.workingSha256 != null) {
+                                withContext(Dispatchers.IO) {
+                                    store.loadWorking(loaded.generation, session.workingSha256)
+                                }
+                            } else null
+                            recovered = true
+                            banner = if (loaded.previousGeneration) {
+                                "The last session was damaged. The previous committed session was restored."
+                            } else {
+                                "Session restored. Press EXPORT SAVE to continue."
+                            }
+                        }
                     }
-                if (master == null) {
-                    banner = "The interrupted session has no Master League save."
-                    return@launch
                 }
-                backup = outcome.backup
-                pkg = master
-                sourceName = session.sourceName
-                sourceUri = session.sourceUri
-                snapshotId = session.sourceSha256
-                original = MlBudget.read(master.bytes)
-                transferDraft = session.transfer.toString()
-                salaryCurrentDraft = ""
-                salaryNewDraft = ""
-                sourceBytesSize = session.sourceSize
-                payloadSize = session.payloadSize
-                applied = if (session.applied) MlBudget.Values(session.transfer, session.salaryCap) else null
-                working = if (session.applied && session.workingSha256 != null) {
-                    withContext(Dispatchers.IO) { sessions.loadWorking(session.workingSha256) }
-                } else null
-                recovered = true
-                banner = "Session restored. Press EXPORT SAVE to continue."
+            } catch (e: StaleOperationException) {
+                banner = "A newer action replaced the session restore."
+            } catch (e: CancellationException) {
+                banner = "The session restore was cancelled."
             } catch (e: Exception) {
                 banner = "The interrupted session could not be restored: ${e.message}"
             } finally {
@@ -417,13 +557,61 @@ class BudgetState(
     /** Puts the save back to the values it was imported with. */
     fun revert() {
         val start = original ?: return
-        transferDraft = start.transfer.toString()
-        salaryCurrentDraft = ""
-        salaryNewDraft = ""
-        working = null
-        applied = null
-        persistSession(isApplied = false, workingBytes = null)
-        banner = "Reverted to the values in the save"
+        val ticket = coordinator.ticket("revert")
+        busy = "Reverting"
+        scope.launch {
+            try {
+                coordinator.execute(ticket) { generation ->
+                    val record = SessionStore.Session(
+                        sourceSha256 = snapshotId ?: "",
+                        sourceSize = sourceBytesSize,
+                        sourceName = sourceName ?: "save.zip",
+                        sourceUri = sourceUri,
+                        archive = backup?.archive == true,
+                        packagePath = pkg?.dataPath ?: "",
+                        payloadSize = payloadSize,
+                        transfer = start.transfer,
+                        salaryCap = start.salaryCap,
+                        workingSha256 = null,
+                        applied = false,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    val store = sessions
+
+                    fun publish() {
+                        transferDraft = start.transfer.toString()
+                        salaryCurrentDraft = ""
+                        salaryNewDraft = ""
+                        working = null
+                        applied = null
+                        banner = "Reverted to the values in the save"
+                    }
+
+                    if (store != null && snapshotId != null) {
+                        coordinator.commitSection {
+                            val outcome = withContext(Dispatchers.IO) {
+                                store.commit(generation, record, null)
+                            }
+                            publish()
+                            if (outcome is SessionStore.Outcome.Unconfirmed) {
+                                banner = "Reverted, but the storage did not confirm the commit. " +
+                                    "It will be checked at the next start."
+                            }
+                        }
+                    } else {
+                        withContext(NonCancellable) { publish() }
+                    }
+                }
+            } catch (e: StaleOperationException) {
+                lastError = "A newer action replaced the revert. Nothing was changed."
+            } catch (e: CancellationException) {
+                banner = "The revert was cancelled."
+            } catch (e: Exception) {
+                lastError = e.message ?: "The revert could not be stored. Nothing was changed."
+            } finally {
+                busy = null
+            }
+        }
     }
 
     private fun requireImportSpace(sourceSize: Long) {
@@ -437,41 +625,6 @@ class BudgetState(
         )
         if (!plan.ok) throw IllegalStateException(plan.message)
     }
-
-    private fun persistSession(isApplied: Boolean, workingBytes: ByteArray?) {
-        val sessions = sessions ?: return
-        val id = snapshotId ?: return
-        val current = pkg ?: return
-        val values = original ?: return
-        if (isApplied && workingBytes == null) return
-        val appliedValues = if (isApplied) applied else null
-        sessionJob?.cancel()
-        sessionJob = scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val hash = workingBytes?.let { sessions.saveWorking(it) }
-                    sessions.save(
-                        SessionStore.Session(
-                            sourceSha256 = id,
-                            sourceSize = sourceBytesSize,
-                            sourceName = sourceName ?: "save.zip",
-                            sourceUri = sourceUri,
-                            archive = backup?.archive == true,
-                            packagePath = current.dataPath,
-                            payloadSize = payloadSize,
-                            transfer = appliedValues?.transfer ?: values.transfer,
-                            salaryCap = appliedValues?.salaryCap ?: values.salaryCap,
-                            workingSha256 = hash,
-                            applied = isApplied,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    private var sessionJob: kotlinx.coroutines.Job? = null
 
     fun wageBill(): Long? {
         val values = original ?: return null

@@ -64,7 +64,8 @@ class StorageAndSnapshotTest {
         val original = ByteArray(4_096) { (it % 97).toByte() }
         val snapshot = store.snapshotStore.save(original, "save.zip")
         val working = original.copyOf().also { it[10] = 42 }
-        val hash = store.saveWorking(working)
+        val hash = com.typhon.peseditor.core.Hashing.sha256(working)
+        val generation = store.nextGeneration()
 
         val session = SessionStore.Session(
             sourceSha256 = snapshot.id,
@@ -80,20 +81,23 @@ class StorageAndSnapshotTest {
             applied = true,
             updatedAt = 123L
         )
-        store.save(session)
+        val outcome = store.commit(generation, session, working)
 
+        assertTrue(outcome is SessionStore.Outcome.Committed)
         val loaded = store.load()
         assertTrue(loaded is SessionStore.Load.Ok)
         val ok = loaded as SessionStore.Load.Ok
         assertEquals(session, ok.session)
-        assertTrue(working.contentEquals(store.loadWorking(hash)!!))
+        assertEquals(generation, ok.generation)
+        assertTrue(working.contentEquals(store.loadWorking(generation, hash)!!))
     }
 
     @Test
     fun `session is rejected when the snapshot is missing or damaged`() {
         val root = temp()
         val store = SessionStore(root)
-        store.save(
+        store.commit(
+            store.nextGeneration(),
             SessionStore.Session(
                 sourceSha256 = "0".repeat(64),
                 sourceSize = 10,
@@ -117,9 +121,9 @@ class StorageAndSnapshotTest {
         val root = temp()
         val store = SessionStore(root)
         val dir = File(root, "session").apply { mkdirs() }
-        File(dir, "session.json").writeText("{not json")
+        File(dir, "CURRENT").writeText("{not json")
         assertTrue(store.load() is SessionStore.Load.Rejected)
-        assertTrue(File(dir, "session.json").isFile)
+        assertTrue(File(dir, "CURRENT").isFile)
     }
 
     @Test

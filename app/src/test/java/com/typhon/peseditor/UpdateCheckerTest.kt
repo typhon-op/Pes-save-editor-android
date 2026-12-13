@@ -1,8 +1,10 @@
 package com.typhon.peseditor
 
+import com.typhon.peseditor.core.Hashing
 import com.typhon.peseditor.ui.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,5 +49,76 @@ class UpdateCheckerTest {
             {"html_url":"https://example.com/releases/1","assets":[]}
         """.trimIndent()
         assertTrue(UpdateChecker.classify(body, "0.1", 9) is UpdateChecker.Result.Failed)
+    }
+
+    private val body = """
+        {"html_url":"https://github.com/typhon-op/Save-editor/releases/tag/v0.2",
+         "assets":[
+           {"name":"RELEASE.json","browser_download_url":"https://github.com/typhon-op/Save-editor/releases/download/v0.2/RELEASE.json"},
+           {"name":"app.apk","browser_download_url":"https://github.com/typhon-op/Save-editor/releases/download/v0.2/app.apk"}
+         ]}
+    """.trimIndent()
+
+    @Test
+    fun `metadata integrity fields are parsed and validated`() {
+        val meta = "{\"sha256\":\"${"a".repeat(64)}\",\"size\":123}"
+        assertEquals("a".repeat(64), UpdateChecker.parseSha256(meta))
+        assertNull(UpdateChecker.parseSha256("{\"sha256\":\"abc\"}"))
+        assertNull(UpdateChecker.parseSha256("{\"sha256\":\"${"z".repeat(64)}\"}"))
+        assertEquals(123L, UpdateChecker.parseSize(meta))
+        assertNull(UpdateChecker.parseSize("{\"size\":0}"))
+        assertNull(UpdateChecker.parseSize("{}"))
+    }
+
+    @Test
+    fun `metadata without integrity is not offered as a direct apk`() {
+        val meta = "{\"versionCode\":10,\"versionName\":\"0.2\",\"apk\":\"app.apk\"}"
+        val result = UpdateChecker.classifyWithMetadata(body, meta, "0.1", 9)
+
+        assertTrue("result was $result", result is UpdateChecker.Result.Available)
+        result as UpdateChecker.Result.Available
+        assertNull("no direct link without a hash", result.release.apkUrl)
+        assertNotNull(result.release.integrityProblem)
+    }
+
+    @Test
+    fun `verified metadata offers the direct apk`() {
+        val meta = "{\"versionCode\":10,\"versionName\":\"0.2\",\"apk\":\"app.apk\"," +
+            "\"sha256\":\"${"a".repeat(64)}\",\"size\":123}"
+        val result = UpdateChecker.classifyWithMetadata(body, meta, "0.1", 9)
+
+        assertTrue("result was $result", result is UpdateChecker.Result.Available)
+        result as UpdateChecker.Result.Available
+        assertNotNull(result.release.apkUrl)
+        assertNull(result.release.integrityProblem)
+        assertEquals(123L, result.release.apkSize)
+    }
+
+    @Test
+    fun `artifact size and hash mismatches are rejected`() {
+        val bytes = ByteArray(10) { it.toByte() }
+        val release = UpdateChecker.Release(
+            name = "0.2", code = 10,
+            pageUrl = "https://github.com/typhon-op/Save-editor/releases/tag/v0.2",
+            apkUrl = "https://github.com/typhon-op/Save-editor/releases/download/v0.2/app.apk",
+            apkName = "app.apk",
+            apkSha256 = Hashing.sha256(bytes),
+            apkSize = bytes.size.toLong()
+        )
+
+        assertNull(UpdateChecker.verifyArtifact(bytes, release))
+        assertNotNull("short file must be refused", UpdateChecker.verifyArtifact(bytes.copyOf(9), release))
+        assertNotNull(
+            "wrong hash must be refused",
+            UpdateChecker.verifyArtifact(bytes, release.copy(apkSha256 = "b".repeat(64)))
+        )
+        assertNotNull(
+            "missing hash must be refused",
+            UpdateChecker.verifyArtifact(bytes, release.copy(apkSha256 = null))
+        )
+        assertNotNull(
+            "missing size must be refused",
+            UpdateChecker.verifyArtifact(bytes, release.copy(apkSize = null))
+        )
     }
 }

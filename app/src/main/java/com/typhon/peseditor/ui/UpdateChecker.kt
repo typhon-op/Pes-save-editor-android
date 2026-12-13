@@ -1,5 +1,6 @@
 package com.typhon.peseditor.ui
 
+import com.typhon.peseditor.core.Hashing
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -10,6 +11,10 @@ import java.net.URL
  * The release must carry a `RELEASE.json` asset with an integer `versionCode`. The version name
  * is shown but never used to decide whether an update exists. A missing or damaged metadata file
  * is reported as unverified; it never becomes "update available".
+ *
+ * The APK is only offered as a direct download when the metadata carries a usable SHA-256 and
+ * size for that exact asset. Downloaded bytes are checked against those values by
+ * [verifyArtifact] before they can count as an update.
  */
 object UpdateChecker {
 
@@ -23,7 +28,11 @@ object UpdateChecker {
         val name: String,
         val code: Int,
         val pageUrl: String,
-        val apkUrl: String?
+        val apkUrl: String?,
+        val apkName: String? = null,
+        val apkSha256: String? = null,
+        val apkSize: Long? = null,
+        val integrityProblem: String? = null
     )
 
     sealed interface Result {
@@ -34,6 +43,8 @@ object UpdateChecker {
         data class NoRelease(override val installed: String) : Result
         data class Failed(override val installed: String, val reason: String) : Result
     }
+
+    private class Body(val page: String, val apkUrl: String?, val metadataUrl: String?)
 
     fun check(installedName: String, installedCode: Int): Result = try {
         val conn = (URL(API).openConnection() as HttpURLConnection).apply {
@@ -58,15 +69,38 @@ object UpdateChecker {
 
     /** Pure enough to test: the body is one release, [installedCode] is BuildConfig.VERSION_CODE. */
     fun classify(body: String, installedName: String, installedCode: Int): Result {
+        val parsed = parseBody(body)
+            ?: return Result.Failed(installedName, "The GitHub answer was not readable.")
+        val metadataUrl = parsed.metadataUrl
+            ?: return Result.Failed(installedName, "The release has no RELEASE.json metadata. Open the release page.")
+        val meta = fetchMetadata(metadataUrl)
+            ?: return Result.Failed(installedName, "The release metadata is unreadable. Open the release page.")
+        return decide(parsed, meta, installedName, installedCode)
+    }
+
+    /**
+     * The decision step with metadata already fetched. Exposed so tests can cover the integrity
+     * rules without a network call.
+     */
+    fun classifyWithMetadata(
+        body: String,
+        metadata: String,
+        installedName: String,
+        installedCode: Int
+    ): Result {
+        val parsed = parseBody(body)
+            ?: return Result.Failed(installedName, "The GitHub answer was not readable.")
+        return decide(parsed, metadata, installedName, installedCode)
+    }
+
+    private fun parseBody(body: String): Body? {
         val json = try {
             JSONObject(body)
         } catch (e: Exception) {
-            return Result.Failed(installedName, "The GitHub answer was not readable.")
+            return null
         }
         val page = json.optString("html_url").trim()
-        if (!page.startsWith(PAGE_PREFIX)) {
-            return Result.Failed(installedName, "The GitHub answer points at an unknown page.")
-        }
+        if (!page.startsWith(PAGE_PREFIX)) return null
         var apk: String? = null
         var metadataUrl: String? = null
         val assets = json.optJSONArray("assets")
@@ -81,14 +115,39 @@ object UpdateChecker {
                 }
             }
         }
-        if (metadataUrl == null || !metadataUrl.startsWith("https://")) {
-            return Result.Failed(installedName, "The release has no RELEASE.json metadata. Open the release page.")
-        }
-        val meta = fetchMetadata(metadataUrl)
-            ?: return Result.Failed(installedName, "The release metadata is unreadable. Open the release page.")
-        val code = parseCode(meta)
+        if (metadataUrl == null || !metadataUrl.startsWith("https://")) return null
+        return Body(page, apk, metadataUrl)
+    }
+
+    private fun decide(body: Body, metadata: String, installedName: String, installedCode: Int): Result {
+        val code = parseCode(metadata)
             ?: return Result.Failed(installedName, "The release metadata has no version code. Open the release page.")
-        val release = Release(parseName(meta) ?: "version $code", code, page, apk)
+        val declaredName = try {
+            JSONObject(metadata).optString("apk").trim().ifBlank { null }
+        } catch (e: Exception) {
+            null
+        }
+        val sha = parseSha256(metadata)
+        val size = parseSize(metadata)
+        val integrityProblem = when {
+            declaredName == null -> "The release metadata names no APK file."
+            sha == null -> "The release metadata has no valid SHA-256."
+            size == null -> "The release metadata has no valid file size."
+            body.apkUrl == null || !body.apkUrl.endsWith(declaredName) ->
+                "The release has no APK asset that matches the metadata."
+            else -> null
+        }
+        // A direct link is offered only when the metadata can verify the downloaded bytes.
+        val release = Release(
+            name = parseName(metadata) ?: "version $code",
+            code = code,
+            pageUrl = body.page,
+            apkUrl = if (integrityProblem == null) body.apkUrl else null,
+            apkName = declaredName,
+            apkSha256 = sha,
+            apkSize = size,
+            integrityProblem = integrityProblem
+        )
         return if (code > installedCode) {
             Result.Available(installedName, release)
         } else {
@@ -107,6 +166,40 @@ object UpdateChecker {
         JSONObject(metadata).optString("versionName").trim().ifBlank { null }
     } catch (e: Exception) {
         null
+    }
+
+    /** SHA-256 of the APK declared by the release metadata, or null when it is unusable. */
+    fun parseSha256(metadata: String): String? = try {
+        val sha = JSONObject(metadata).optString("sha256").trim().lowercase()
+        if (sha.length == 64 && sha.all { it in "0123456789abcdef" }) sha else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /** APK size declared by the release metadata, or null when it is unusable. */
+    fun parseSize(metadata: String): Long? = try {
+        val size = JSONObject(metadata).optLong("size", -1L)
+        if (size > 0) size else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Checks downloaded bytes against the trusted release metadata.
+     *
+     * Returns null when the bytes are complete and match, otherwise a user-facing reason.
+     * A missing hash or size is a refusal, never a pass.
+     */
+    fun verifyArtifact(bytes: ByteArray, release: Release): String? {
+        val expectedSize = release.apkSize ?: return "The release has no verified file size."
+        val expectedHash = release.apkSha256 ?: return "The release has no verified SHA-256."
+        if (bytes.size.toLong() != expectedSize) {
+            return "The downloaded file is incomplete or has the wrong size."
+        }
+        if (Hashing.sha256(bytes) != expectedHash) {
+            return "The downloaded file does not match the release hash."
+        }
+        return null
     }
 
     /** True when [latestCode] is a valid published release newer than the installed code. */

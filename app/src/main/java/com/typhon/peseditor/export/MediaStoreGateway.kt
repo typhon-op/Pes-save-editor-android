@@ -4,7 +4,6 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import java.io.InputStream
@@ -38,11 +37,8 @@ class MediaStoreGateway(private val context: Context) : MediaGateway {
     override fun row(uri: String): MediaRow? = query(Uri.parse(uri)).firstOrNull()
 
     override fun findByToken(token: String): List<MediaRow> {
-        val uri = if (Build.VERSION.SDK_INT >= 30) {
-            MediaStore.setIncludePending(collection)
-        } else {
-            MediaStore.setIncludePending(collection)
-        }
+        // Pending rows must be visible for recovery. setIncludePending exists since API 29.
+        val uri = MediaStore.setIncludePending(collection)
         val args = Bundle().apply {
             putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?")
             putStringArray(
@@ -81,14 +77,16 @@ class MediaStoreGateway(private val context: Context) : MediaGateway {
             val nameCol = it.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
             val pendingCol = it.getColumnIndexOrThrow(MediaStore.Downloads.IS_PENDING)
             val sizeCol = it.getColumnIndexOrThrow(MediaStore.Downloads.SIZE)
-            val ownerCol = it.getColumnIndexOrThrow(MediaStore.Downloads.OWNER_PACKAGE_NAME)
+            // A provider without the ownership column gives no proof of ownership. Keep it
+            // null so the export rules refuse to delete anything on that evidence.
+            val ownerCol = it.getColumnIndex(MediaStore.Downloads.OWNER_PACKAGE_NAME)
             val out = ArrayList<MediaRow>()
             while (it.moveToNext()) {
                 val id = it.getLong(idCol)
                 out.add(
                     MediaRow(
                         uri = ContentUris.withAppendedId(collection, id).toString(),
-                        ownerPackage = if (it.isNull(ownerCol)) null else it.getString(ownerCol),
+                        ownerPackage = if (ownerCol < 0 || it.isNull(ownerCol)) null else it.getString(ownerCol),
                         displayName = it.getString(nameCol),
                         pending = it.getInt(pendingCol) != 0,
                         size = it.getLong(sizeCol),

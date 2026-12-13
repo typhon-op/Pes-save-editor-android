@@ -1,5 +1,7 @@
 package com.typhon.peseditor.export
 
+import com.typhon.peseditor.save.FileSync
+import com.typhon.peseditor.save.FileSyncEngine
 import java.io.File
 import java.security.SecureRandom
 
@@ -27,6 +29,9 @@ data class ExportRecord(
 
     companion object {
         fun parse(text: String): ExportRecord? {
+            // A half-written or appended file is not a record, even when the first object parses.
+            val trimmed = text.trim()
+            if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
             val f = flatJson(text) ?: return null
             if (f["schema"] != "1") return null
             val opId = f["opId"] ?: return null
@@ -34,7 +39,8 @@ data class ExportRecord(
             val hash = f["expectedSha256"] ?: return null
             val size = f["expectedSize"]?.toLongOrNull() ?: return null
             val state = runCatching { ExportState.valueOf(f["state"] ?: "") }.getOrNull() ?: return null
-            return ExportRecord(opId, name, f["uri"], hash, size, state, f["createdAt"]?.toLongOrNull() ?: 0L)
+            val record = ExportRecord(opId, name, f["uri"], hash, size, state, f["createdAt"]?.toLongOrNull() ?: 0L)
+            return if (record.valid()) record else null
         }
 
         private fun escape(value: String): String = buildString {
@@ -86,33 +92,89 @@ data class ExportRecord(
             return out
         }
     }
+
+    /** A record is usable only when every field needed for recovery is present. */
+    fun valid(): Boolean {
+        if (opId.length != 16 || opId.any { it !in "0123456789abcdef" }) return false
+        if (expectedSha256.length != 64 || expectedSha256.any { it !in "0123456789abcdef" }) return false
+        if (expectedSize < 0) return false
+        if (requestedName.isBlank()) return false
+        return true
+    }
 }
 
 enum class ExportState { PENDING_INSERT, WRITING, VERIFIED, PUBLISHED, FAILED }
 
-/** Atomic journal for the one export that may be in flight. */
-class ExportJournal(file: File) {
+/**
+ * Atomic journal for the one export that may be in flight.
+ *
+ * A new record is written to a temporary file, synced, read back and parsed before it replaces
+ * the current journal. The last valid journal is also kept as `<name>.previous`, so a damaged
+ * or half-written journal falls back to the last committed state instead of being trusted or
+ * silently discarded.
+ */
+class ExportJournal(
+    file: File,
+    private val sync: FileSyncEngine = FileSync
+) {
 
     var file: File = file
         private set
 
+    private val previous = File(file.parentFile, "${file.name}.previous")
+
+    /** The current record, or the last valid previous record when the current one is damaged. */
     fun load(): ExportRecord? {
-        if (!file.isFile) return null
-        return runCatching { ExportRecord.parse(file.readText()) }.getOrNull()
+        read(file)?.let { return it }
+        return read(previous)
     }
 
     fun save(record: ExportRecord) {
+        require(record.valid()) { "The export record is incomplete." }
+        val json = record.toJson()
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeText(record.toJson())
-        if (!tmp.renameTo(file)) {
-            file.delete()
-            if (!tmp.renameTo(file)) throw IllegalStateException("Could not write the export journal.")
+        sync.writeDurable(tmp, json.toByteArray(Charsets.UTF_8))
+        val back = read(tmp)
+        if (back != record) {
+            tmp.delete()
+            throw IllegalStateException("The export journal did not read back. The old journal was kept.")
         }
+
+        if (file.isFile && read(file) != null) {
+            val previousTmp = File(file.parentFile, "${file.name}.previous.tmp")
+            val old = runCatching { file.readText() }.getOrNull()
+            if (old != null) {
+                sync.writeDurable(previousTmp, old.toByteArray(Charsets.UTF_8))
+                if (read(previousTmp) == null) {
+                    previousTmp.delete()
+                    throw IllegalStateException(
+                        "The previous export journal did not read back. The old journal was kept."
+                    )
+                }
+                sync.replace(previousTmp, previous)
+            }
+        }
+
+        try {
+            sync.replace(tmp, file)
+        } catch (e: Exception) {
+            tmp.delete()
+            throw IllegalStateException("The export journal could not be replaced. The old journal was kept.", e)
+        }
+        file.parentFile?.let { parent -> runCatching { sync.syncDirectory(parent) } }
     }
 
+    /** Removes both the current and the previous journal after a completed operation. */
     fun clear() {
         file.delete()
+        previous.delete()
+    }
+
+    private fun read(candidate: File): ExportRecord? {
+        if (!candidate.isFile) return null
+        val text = runCatching { candidate.readText() }.getOrNull() ?: return null
+        return runCatching { ExportRecord.parse(text) }.getOrNull()
     }
 }
 

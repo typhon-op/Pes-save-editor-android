@@ -35,6 +35,8 @@ class MediaExportTest {
         var failWrite = false
         var failPublish = false
         var reportedSize: Long? = null
+        var defaultOwner: String? = "com.typhon.peseditor"
+        var failRow = false
 
         override fun insertPending(displayName: String, mimeType: String, size: Long): String? {
             val uri = "content://media/downloads/${next++}"
@@ -55,7 +57,10 @@ class MediaExportTest {
 
         override fun read(uri: String): InputStream = ByteArrayInputStream(rows.getValue(uri).data)
 
-        override fun row(uri: String): MediaRow? = rows[uri]?.let { rowOf(it) }
+        override fun row(uri: String): MediaRow? {
+            if (failRow) throw IllegalStateException("provider failure")
+            return rows[uri]?.let { rowOf(it) }
+        }
 
         override fun findByToken(token: String): List<MediaRow> =
             rows.values.filter { it.name.contains(token) }.map { rowOf(it) }
@@ -74,7 +79,7 @@ class MediaExportTest {
 
         private fun rowOf(e: Entry): MediaRow = MediaRow(
             uri = e.uri,
-            ownerPackage = e.owner ?: "com.typhon.peseditor",
+            ownerPackage = e.owner ?: defaultOwner,
             displayName = e.name,
             pending = e.pending,
             size = reportedSize ?: e.data.size.toLong(),
@@ -253,5 +258,70 @@ class MediaExportTest {
         val ids = (1..50).map { OperationIds.next() }.toSet()
         assertEquals(50, ids.size)
         assertTrue(ids.all { it.length == 16 && it.all { c -> c in "0123456789abcdef" } })
+    }
+
+    @Test
+    fun `null ownership is never enough to delete a pending row`() {
+        val token = "7777777777777777"
+        val (gateway, journal) = pendingComplete(token, ByteArray(20) { 2 })
+        gateway.defaultOwner = null
+
+        val result = MediaExport(gateway, journal, app).recover()
+
+        assertTrue("result was $result", result is ExportResult.Refused)
+        assertNotNull("pending row must stay", gateway.rows.values.singleOrNull())
+        assertNotNull("journal must stay for the next start", journal.load())
+    }
+
+    @Test
+    fun `a token that is not the exact file suffix is refused`() {
+        val token = "8888888888888888"
+        val bytes = ByteArray(16) { 4 }
+        val gateway = FakeGateway()
+        val uri = gateway.insertPending(
+            "PES2018_ML-TYPHON-$token-copy.zip",
+            MediaExport.MIME,
+            bytes.size.toLong()
+        )!!
+        gateway.rows.getValue(uri).data = bytes
+        val journal = journal()
+        journal.save(
+            ExportRecord(token, "x", null, Hashing.sha256(bytes), bytes.size.toLong(), ExportState.WRITING, 1)
+        )
+
+        val result = MediaExport(gateway, journal, app).recover()
+
+        assertTrue("result was $result", result is ExportResult.Refused)
+        assertNotNull(gateway.rows[uri])
+    }
+
+    @Test
+    fun `provider exception keeps the journal`() {
+        val token = "9999999999999999"
+        val gateway = FakeGateway().apply { failRow = true }
+        val journal = journal()
+        journal.save(
+            ExportRecord(token, "x", "content://media/downloads/1", "a".repeat(64), 3, ExportState.WRITING, 1)
+        )
+
+        val result = MediaExport(gateway, journal, app).recover()
+
+        assertTrue(result is ExportResult.Failed)
+        assertNotNull(journal.load())
+    }
+
+    @Test
+    fun `failed export with unknown ownership leaves the pending row and the journal`() {
+        val gateway = FakeGateway().apply {
+            failWrite = true
+            defaultOwner = null
+        }
+        val journal = journal()
+
+        val result = export(gateway, journal, byteArrayOf(1, 2, 3))
+
+        assertTrue("result was $result", result is ExportResult.Refused)
+        assertTrue(gateway.rows.isNotEmpty())
+        assertNotNull(journal.load())
     }
 }

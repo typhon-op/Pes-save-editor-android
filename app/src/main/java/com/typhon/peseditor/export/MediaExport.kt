@@ -93,24 +93,21 @@ class MediaExport(
         try {
             gateway.write(uri).use { out -> out.write(bytes); out.flush() }
         } catch (c: CancellationException) {
-            discard(record)
+            abandon(record, "The export was cancelled.")
             throw c
         } catch (e: Exception) {
-            discard(record)
-            return ExportResult.Failed("The export could not be written. The partial file was removed.")
+            return abandon(record, "The export could not be written. Nothing was published.")
         }
 
         val row = readRow(uri)
         if (!matches(record, row)) {
-            discard(record)
-            return ExportResult.Failed("The exported file did not read back. The partial file was removed.")
+            return abandon(record, "The exported file did not read back. Nothing was published.")
         }
         record = record.copy(state = ExportState.VERIFIED)
         journal.save(record)
 
         if (!gateway.setPending(uri, false)) {
-            discard(record)
-            return ExportResult.Failed("The file could not be published. Nothing is visible in Downloads.")
+            return abandon(record, "The file could not be published. Nothing is visible in Downloads.")
         }
 
         val visible = readRow(uri)
@@ -127,7 +124,18 @@ class MediaExport(
     }
 
     /** Resolves an unfinished export after a process death. */
-    fun recover(): ExportResult {
+    fun recover(): ExportResult = try {
+        recoverInner()
+    } catch (c: CancellationException) {
+        throw c
+    } catch (e: Exception) {
+        // A provider exception must not delete the journal: the next start can try again.
+        ExportResult.Failed(
+            "The unfinished export could not be checked. The record was kept for the next start."
+        )
+    }
+
+    private fun recoverInner(): ExportResult {
         val record = journal.load() ?: return ExportResult.Nothing
         if (record.state == ExportState.PUBLISHED) {
             journal.clear()
@@ -208,20 +216,50 @@ class MediaExport(
     private fun matches(record: ExportRecord, row: MediaRow?): Boolean =
         row != null && row.size == record.expectedSize && row.sha256 == record.expectedSha256
 
+    /**
+     * Ownership needs the provider's owner column. A missing or null owner is untrustworthy,
+     * so nothing is deleted on that evidence alone. The record must also carry either the exact
+     * journalled URI or the exact operation token as the file-name suffix.
+     */
     private fun owned(record: ExportRecord, row: MediaRow): Boolean {
-        if (row.ownerPackage != null && row.ownerPackage != appPackage) return false
-        val name = row.displayName ?: ""
-        return name.contains(record.opId) || row.uri == record.uri
+        val owner = row.ownerPackage ?: return false
+        if (owner != appPackage) return false
+        if (record.uri != null && row.uri == record.uri) return true
+        return tokenInName(row.displayName, record.opId)
     }
 
-    /** Removes the row only when it is still pending, owned, and carries this token. */
-    private fun discard(record: ExportRecord) {
-        val row = record.uri?.let { gateway.row(it) } ?: return
-        if (!row.pending) return
-        if (!owned(record, row)) return
-        gateway.delete(row.uri)
+    private fun tokenInName(displayName: String?, opId: String): Boolean {
+        if (displayName == null || opId.length != 16) return false
+        val base = displayName.substringBeforeLast('.', displayName)
+        return base.endsWith("-$opId")
+    }
+
+    /**
+     * Removes the partial row only when it is still pending, owned and carries this token.
+     * When that is not proven, the journal stays for the next start and nothing is deleted.
+     */
+    private fun abandon(record: ExportRecord, message: String): ExportResult {
+        val row = record.uri?.let { uri -> runCatching { gateway.row(uri) }.getOrNull() }
+        if (row == null) {
+            journal.save(record.copy(state = ExportState.FAILED))
+            journal.clear()
+            return ExportResult.Failed(message)
+        }
+        if (row.pending && owned(record, row) &&
+            runCatching { gateway.delete(row.uri) }.getOrDefault(false)
+        ) {
+            journal.save(record.copy(state = ExportState.FAILED))
+            journal.clear()
+            return ExportResult.Failed(message)
+        }
         journal.save(record.copy(state = ExportState.FAILED))
-        journal.clear()
+        if (row.pending) {
+            return ExportResult.Refused(
+                "An unfinished export could not be removed safely. Nothing else was changed. " +
+                    "Check Downloads."
+            )
+        }
+        return ExportResult.Failed(message)
     }
 
     companion object {
