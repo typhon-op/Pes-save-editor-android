@@ -46,8 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.typhon.peseditor.R
-import com.typhon.peseditor.save.BalFocus
 import com.typhon.peseditor.save.MlBudget
+import com.typhon.peseditor.save.PesGame
 
 /**
  * The whole app on one screen. The layout follows the phone: cards stack in portrait and sit
@@ -85,7 +85,11 @@ fun TyphonRoot(
                             if (showBudgets) {
                                 TransferCard(state, Modifier.fillMaxWidth())
                                 Spacer(Modifier.height(10.dp))
-                                SalaryCard(state, Modifier.fillMaxWidth())
+                                if (state.salarySupported) {
+                                    SalaryCard(state, Modifier.fillMaxWidth())
+                                } else {
+                                    SalaryNoticeCard(state, Modifier.fillMaxWidth())
+                                }
                                 Spacer(Modifier.height(10.dp))
                             }
                             FocusCard(state, Modifier.fillMaxWidth())
@@ -93,7 +97,11 @@ fun TyphonRoot(
                             if (showBudgets) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     TransferCard(state, Modifier.weight(1f))
-                                    SalaryCard(state, Modifier.weight(1f))
+                                    if (state.salarySupported) {
+                                        SalaryCard(state, Modifier.weight(1f))
+                                    } else {
+                                        SalaryNoticeCard(state, Modifier.weight(1f))
+                                    }
                                 }
                                 Spacer(Modifier.height(10.dp))
                             }
@@ -236,7 +244,7 @@ private fun Toolbar(
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "PES 2018 · FOOTBALL LIFE",
+                    "${state.game.label} · FOOTBALL LIFE",
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = if (portrait) 9.sp else 11.sp),
                     color = pal.textMuted,
                     maxLines = 1
@@ -286,6 +294,16 @@ private fun Toolbar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            // The game switch is the editing context: a save of the other game is refused.
+            for (option in PesGame.entries) {
+                ActionButton(
+                    if (option == state.game) "${option.label} ✓" else option.label,
+                    { state.switchGame(option) },
+                    accent = if (option == state.game) pal.accent else pal.textMuted,
+                    compact = portrait,
+                    filled = option == state.game
+                )
+            }
             ActionButton("Import save", onImport, accent = pal.accent, compact = portrait, filled = true)
             ActionButton(
                 "Export save",
@@ -404,6 +422,31 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
     }
 }
 
+/** Shown where the salary card would be when the game's salary cap is not verified. */
+@Composable
+private fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
+    val pal = LocalPalette.current
+    GlassPanel(modifier, accent = pal.textMuted, glow = false) {
+        SectionHeader("Salary budget", "Not offered for ${state.game.label}", pal.textMuted)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "The salary budget of ${state.game.label} was not located in the supplied saves, so " +
+                "the editor does not write it. A wrong salary cap would show a wrong value in the " +
+                "game. Transfer budget and focus points stay editable.",
+            style = MaterialTheme.typography.bodySmall,
+            color = pal.textMuted
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Needed: one more ${state.game.label} save from the same career with the same squad " +
+                "and a salary budget the game shows, or a save where only the board's salary cap " +
+                "changed.",
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
+    }
+}
+
 // ------------------------------------------------------------------ focus points
 
 @Composable
@@ -448,10 +491,10 @@ private fun FocusCard(state: BudgetState, modifier: Modifier) {
         Text(
             when {
                 state.focusReadable ->
-                    "Valid range 0 to ${BalFocus.MAX}. Spent in the seven training areas: " +
+                    "Valid range 0 to ${state.focusMax}. Spent in the seven training areas: " +
                         "${state.balAllocated ?: 0}."
                 state.balPkg != null -> "The focus points block was not recognised in this save."
-                else -> "Import a PES 2018 Become a Legend save to edit focus points."
+                else -> "Import a ${state.game.label} Become a Legend save to edit focus points."
             },
             style = MaterialTheme.typography.labelSmall,
             color = if (state.focusReadable) pal.textMuted else pal.textFaint
@@ -465,7 +508,7 @@ private fun FocusCard(state: BudgetState, modifier: Modifier) {
 private fun BottomBar(state: BudgetState) {
     val pal = LocalPalette.current
     val status = state.banner ?: when {
-        !state.isLoaded -> "Import a PES 2018 save to start."
+        !state.isLoaded -> "Import a ${state.game.label} save to start."
         state.modified -> "Changes are in memory. Export to write the file."
         state.budgetsReadable || state.focusReadable -> "Edit a value, then press SAVE CHANGES."
         else -> "The editable block was not recognised in this save."

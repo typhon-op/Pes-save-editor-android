@@ -10,6 +10,9 @@ import com.typhon.peseditor.export.ExportResult
 import com.typhon.peseditor.export.MediaExport
 import com.typhon.peseditor.save.BalFocus
 import com.typhon.peseditor.save.BalSession
+import com.typhon.peseditor.save.BudgetFormat
+import com.typhon.peseditor.save.FocusFormat
+import com.typhon.peseditor.save.PesGame
 import com.typhon.peseditor.save.ImportOutcome
 import com.typhon.peseditor.save.MlBudget
 import com.typhon.peseditor.save.NativeBackup
@@ -55,6 +58,19 @@ class BudgetState(
     private val coordinator = SessionCoordinator(sessions)
 
     var theme by mutableStateOf(themeStore.load())
+
+    /** The game the editor is set to. Every offset and trust rule depends on it. */
+    var game by mutableStateOf(PesGame.PES2018)
+        private set
+
+    private val budget: BudgetFormat get() = MlBudget.forGame(game)
+    private val focusFormat: FocusFormat get() = BalFocus.forGame(game)
+
+    /** True when this game's salary cap word was measured on real saves. */
+    val salarySupported: Boolean get() = budget.salarySupported
+
+    /** Largest focus-points value the selected game's verified pool allows. */
+    val focusMax: Int get() = focusFormat.max
 
     var backup by mutableStateOf<NativeBackup?>(null)
 
@@ -147,11 +163,11 @@ class BudgetState(
 
     /** The transfer draft as a value, or null when the field is empty or unusable. */
     fun draftTransfer(): Long? =
-        parse(transferDraft)?.takeIf { it in 0..MlBudget.MAX }
+        parse(transferDraft)?.takeIf { it in 0..budget.max }
 
     /** The focus-points draft as a value, or null when it is empty or out of range. */
     fun draftFocus(): Int? =
-        balDraft.trim().toIntOrNull()?.takeIf { it in 0..BalFocus.MAX }
+        balDraft.trim().toIntOrNull()?.takeIf { it in 0..focusFormat.max }
 
     /** True when the focus draft would change the applied or imported value. */
     private fun focusChangesPending(): Boolean {
@@ -174,7 +190,7 @@ class BudgetState(
         val start = original ?: return null
         val current = parse(salaryCurrentDraft) ?: return null
         val wanted = parse(salaryNewDraft) ?: return null
-        return MlBudget.capFor(start.salaryCap, current, wanted)
+        return budget.capFor(start.salaryCap, current, wanted)
     }
 
     /** True when the budget drafts would change the applied or imported words. */
@@ -195,6 +211,38 @@ class BudgetState(
     fun undoFocusDraft() {
         val value = balApplied ?: balOriginal ?: return
         balDraft = value.toString()
+    }
+
+    /**
+     * Switches the editing context to [next]. The loaded save and every draft belong to the
+     * other game, so they are dropped, and the stored session is cleared so a restart cannot
+     * restore the other game's edit. Nothing is exported or written by this action.
+     */
+    fun switchGame(next: PesGame) {
+        if (next == game || busy != null) return
+        game = next
+        backup = null
+        pkg = null
+        balPkg = null
+        sourceName = null
+        snapshotId = null
+        sourceBytesSize = 0
+        payloadSize = 0
+        original = null
+        applied = null
+        working = null
+        balOriginal = null
+        balAllocated = null
+        balApplied = null
+        balWorking = null
+        transferDraft = ""
+        salaryCurrentDraft = ""
+        salaryNewDraft = ""
+        balDraft = ""
+        recovered = false
+        lastExported = null
+        sessions?.clear()
+        banner = "${next.label} editor selected. Import a ${next.label} save."
     }
 
     fun selectTheme(next: AppTheme) {
@@ -256,8 +304,17 @@ class BudgetState(
         requireImportSpace(bytes.size.toLong())
         val outcome = withContext(Dispatchers.Default) { SaveImporter.import(bytes, name) }
         if (outcome !is ImportOutcome.Native) {
-            lastError = "This is not a native-port PES 2018 save. Pick a backup ZIP or a data.bin."
+            lastError =
+                "This is not a native-port ${game.label} save. Pick a backup ZIP or a data.bin."
             return
+        }
+        // A save of the other game is refused before any offset of this game is used.
+        val first = outcome.backup.packages.firstOrNull { !it.backupCopy }
+        if (first != null) {
+            PesGame.rejection(game, first)?.let { message ->
+                lastError = message
+                return
+            }
         }
         val master = outcome.backup.packages.firstOrNull {
             it.saveType == NativeSaveType.MASTER_LEAGUE && !it.backupCopy
@@ -266,11 +323,11 @@ class BudgetState(
             it.saveType == NativeSaveType.BECOME_A_LEGEND && !it.backupCopy
         }
         if (master == null && legend == null) {
-            lastError = "$name holds no PES 2018 Master League or Become a Legend save."
+            lastError = "$name holds no ${game.label} Master League or Become a Legend save."
             return
         }
-        val values = master?.let { withContext(Dispatchers.Default) { MlBudget.read(it.bytes) } }
-        val focus = legend?.let { withContext(Dispatchers.Default) { BalFocus.read(it.bytes) } }
+        val values = master?.let { withContext(Dispatchers.Default) { budget.read(it.bytes) } }
+        val focus = legend?.let { withContext(Dispatchers.Default) { focusFormat.read(it.bytes) } }
         val snapshot = snapshots?.let { storeSnapshot ->
             withContext(Dispatchers.IO) { storeSnapshot.save(bytes, name) }
         }
@@ -364,7 +421,7 @@ class BudgetState(
         }
         val transfer = draftTransfer()
         if (transfer == null) {
-            lastError = "Enter a transfer budget between 0 and ${MlBudget.MAX}."
+            lastError = "Enter a transfer budget between 0 and ${budget.max}."
             return null
         }
         val cap = when {
@@ -375,18 +432,18 @@ class BudgetState(
             }
             else -> plannedCap() ?: run {
                 lastError = "Enter the salary the game shows now (0 to ${start.salaryCap}) " +
-                    "and a new salary budget up to ${MlBudget.MAX}."
+                    "and a new salary budget up to ${budget.max}."
                 return null
             }
         }
         val now = applied ?: start
         if (quantise(transfer) == now.transfer && quantise(cap) == now.salaryCap) return null
         val payload = current.bytes.copyOf()
-        if (!MlBudget.write(payload, transfer, cap)) {
+        if (!budget.write(payload, transfer, cap)) {
             lastError = "The budget block was not recognised, so nothing was written."
             return null
         }
-        val check = MlBudget.read(payload)
+        val check = budget.read(payload)
         if (check == null || check.transfer != quantise(transfer) || check.salaryCap != quantise(cap)) {
             lastError = "The edited values did not read back. Nothing was changed."
             return null
@@ -406,16 +463,16 @@ class BudgetState(
         }
         val draft = draftFocus()
         if (draft == null) {
-            lastError = "Enter focus points between 0 and ${BalFocus.MAX}."
+            lastError = "Enter focus points between 0 and ${focusFormat.max}."
             return null
         }
         if (draft == (balApplied ?: start)) return null
         val payload = current.bytes.copyOf()
-        if (!BalFocus.write(payload, draft)) {
+        if (!focusFormat.write(payload, draft)) {
             lastError = "The focus points block was not recognised, so nothing was written."
             return null
         }
-        val check = BalFocus.read(payload)
+        val check = focusFormat.read(payload)
         if (check == null || check.focusPoints != draft) {
             lastError = "The edited focus points did not read back. Nothing was changed."
             return null
@@ -638,16 +695,18 @@ class BudgetState(
                                 banner = "The interrupted session holds neither save any more."
                                 return@execute
                             }
+                            // The stored session names its own game, so the offsets follow it.
+                            (master ?: legend)?.save?.header?.pesGame?.let { game = it }
                             backup = outcome.backup
                             pkg = master
-                            val focus = legend?.let { BalFocus.read(it.bytes) }
+                            val focus = legend?.let { focusFormat.read(it.bytes) }
                             balPkg = legend
                             balOriginal = session.focusOriginal ?: focus?.focusPoints
                             balAllocated = focus?.allocated
                             sourceName = session.sourceName
                             sourceUri = session.sourceUri
                             snapshotId = session.sourceSha256
-                            original = master?.let { MlBudget.read(it.bytes) }
+                            original = master?.let { budget.read(it.bytes) }
                             transferDraft = if (master != null) session.transfer.toString() else ""
                             salaryCurrentDraft = ""
                             salaryNewDraft = ""
@@ -717,7 +776,7 @@ class BudgetState(
             val expected = applied ?: original ?: return "No applied budget values"
             val again = outcome.backup.packageFor(current.dataPath)
                 ?: return "The export lost ${current.dataPath}"
-            val values = MlBudget.read(again.bytes)
+            val values = budget.read(again.bytes)
                 ?: return "The exported budget block was not recognised"
             if (values.transfer != expected.transfer) {
                 return "The exported transfer budget does not read back as written"
@@ -725,10 +784,10 @@ class BudgetState(
             if (values.salaryCap != expected.salaryCap) {
                 return "The exported salary word does not read back as written"
             }
-            val allowed = listOf(
-                MlBudget.TRANSFER_OFFSET until MlBudget.TRANSFER_OFFSET + 4,
-                MlBudget.SALARY_OFFSET until MlBudget.SALARY_OFFSET + 4
-            )
+            val allowed = buildList {
+                add(budget.transferOffset until budget.transferOffset + 4)
+                budget.salaryOffset?.let { add(it until it + 4) }
+            }
             val base = current.bytes
             if (base.size != again.bytes.size) {
                 return "The export changed the save size (${base.size} -> ${again.bytes.size}); it was refused."
@@ -744,7 +803,7 @@ class BudgetState(
             val expected = balApplied ?: balOriginal ?: return "No applied focus points"
             val again = outcome.backup.packageFor(legend.dataPath)
                 ?: return "The export lost ${legend.dataPath}"
-            val values = BalFocus.read(again.bytes)
+            val values = focusFormat.read(again.bytes)
                 ?: return "The exported focus points block was not recognised"
             if (values.focusPoints != expected) {
                 return "The exported focus points do not read back as written"
@@ -755,7 +814,7 @@ class BudgetState(
             }
             var outside = 0
             for (i in base.indices) {
-                if (base[i] != again.bytes[i] && i != BalFocus.OFFSET) outside++
+                if (base[i] != again.bytes[i] && i != focusFormat.focusOffset) outside++
             }
             if (outside > 0) return "$outside byte(s) changed outside the focus points byte"
         }
@@ -849,7 +908,7 @@ class BudgetState(
     fun wageBill(): Long? {
         val values = original ?: return null
         val shown = parse(salaryCurrentDraft) ?: return null
-        return MlBudget.wages(values.salaryCap, shown)
+        return budget.wages(values.salaryCap, shown)
     }
 
     fun checkUpdates() {

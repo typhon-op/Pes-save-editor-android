@@ -1,9 +1,9 @@
 # TYphon Save Editor
 
 An Android editor for the **Master League budgets and the Become a Legend focus points of
-PES 2018 (Xbox 360, Europe)**. It reads a save made by the PES 2018 Android native port, lets you
-change the transfer budget, the salary budget and the Become a Legend focus points, and writes a
-new file to Downloads. One screen, offline, no accounts. The launcher shows the app as
+PES 2017 and PES 2018 (Xbox 360, Europe)**. It reads a save made by the game's Android native
+port, lets you change the fields that were verified for the selected game, and writes a new file
+to Downloads. A game switch at the top of the screen selects the editing context. One screen, offline, no accounts. The launcher shows the app as
 **Pes save editor**; the project keeps its TYphon name.
 
 ```
@@ -19,15 +19,22 @@ Language        Kotlin + Jetpack Compose, no native code
 | Action | How |
 | --- | --- |
 | Import | Pick a native-port backup ZIP or a single `data.bin` with the system file picker |
-| Read | Finds the PES 2018 Master League package and reads both budget words |
+| Read | Finds the Master League and Become a Legend packages of the selected game |
 | Edit | Transfer budget, salary budget and Become a Legend focus points, each shown as Original, Draft and Applied |
 | Save changes | Writes the two budget words into an in-memory working copy and commits a session |
 | Export | Rebuilds the archive, checks it, and writes it to Downloads through MediaStore |
 | Revert | Drops the working copy and returns to the values in the imported save |
 | Theme | Ten colour themes, kept across starts |
 
-PES 2018 Master League and Become a Legend saves are accepted. Version markers 67, 80 and 81 are
-PES 2018. A PES 2017 save is refused with the reason. System-data packages are not edited.
+Version markers 67, 80 and 81 are PES 2018; marker 25 is PES 2017. A save of the other game is
+refused with a message that names the switch to use, so no offset is ever read with the wrong
+game's meaning. System-data packages are not edited.
+
+| Field | PES 2018 | PES 2017 |
+| --- | --- | --- |
+| Transfer budget | Verified | Verified |
+| Salary budget | Verified (written as the salary cap) | **Not verified, not offered** |
+| Become a Legend focus points | Verified | Verified |
 
 ## Budgets
 
@@ -58,6 +65,24 @@ does not match is read as "not recognised", and the editor refuses to write it.
 Evidence for these offsets: three real saves of one career show the transfer word as
 67,600,200 / 47,335,800 / 47,335,800, exactly the values the game displays, and the same cap
 word 145,883,800 while the game shows three different salaries.
+
+### PES 2017
+
+| Field | Offset | Stored as |
+| --- | --- | --- |
+| Transfer budget | `0x867968` | u32 BE, value ÷ 100 |
+| Focus points left | `0x9BCBE5` | u8, 0 to 21 |
+| Focus points in the pool | `0x9BCBE6` | u8, 21 in both saves |
+
+Evidence: two Master League saves (S1, S2) hold 586,948 and 624,853 at `0x867968`, which are
+58,694,800 and 62,485,300, the two Transfer Budget values in the supplied screenshots. The word
+rose by 3,790,500 after the reported sale of DANI ROMERA. Two Become a Legend saves (F1, F2) hold
+0 and 21 focus points at `0x9BCBE5`, with 21 points spent in seven areas of three in F1 and none
+in F2; the pool byte reads 21 in both.
+
+The PES 2017 salary cap was not found. The displayed Salary Budget is not stored, and no word in
+the two saves can be shown to be the cap. The editor therefore does not write it; see
+[docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) for the save that would settle it.
 
 ## Become a Legend focus points
 

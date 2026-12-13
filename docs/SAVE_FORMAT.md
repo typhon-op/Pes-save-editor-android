@@ -110,6 +110,45 @@ The 32-byte block at `0x30` differs between the two saves. It is not the SHA-256
 the payload for any range tried here, so it is left exactly as imported, like the Master League
 editor does.
 
+## PES 2017 Master League
+
+```
+0x867968  u32 BE  transfer budget / 100
+```
+
+Measured on the two supplied saves of one career (S1, S2): 586,948 and 624,853, which are
+58,694,800 and 62,485,300, the Transfer Budget shown in the two screenshots. The sale of DANI
+ROMERA added 3,790,500 to both. The word is trusted only when the two words before it and the
+five words after it are zero, which holds in both saves.
+
+The salary cap of this game was **not** located. The displayed Salary Budget is not stored as a
+word: 10,788,800 and 11,507,300 appear nowhere in either file at any of the scalings tried, and
+no word changed by the 718,500 difference. The only unchanged club-level words near the transfer
+budget are 1,177,256, 1,350,001, 835,330, 171,520 and 692, and none of them can be shown to be
+the cap without the squad's wage total, which the save does not store as one number.
+
+To settle it, one of these is needed:
+
+- two PES 2017 saves of one career with the same squad, where the board changes the salary cap
+  (the Salary Budget changes while no player joins or leaves); or
+- a PES 2017 save plus the in-game club information screen that shows the salary cap itself; or
+- two saves where the only difference is one signed player whose annual salary is known.
+
+Until then the editor writes only the transfer budget for PES 2017.
+
+## PES 2017 Become a Legend focus points
+
+```
+0x9BCBDC  7 bytes  points spent per training area   3 3 3 3 3 3 3   |  0 0 0 0 0 0 0
+0x9BCBE3  2 bytes  zero
+0x9BCBE5  u8       focus points left to spend       0               |  21
+0x9BCBE6  u8       focus points in the pool          21              |  21
+```
+
+Measured on the two supplied Neymar saves (F1, F2). Within ±0x100 of `0x9BCBE5` these eight
+bytes are the only differences, and 7 × 3 = 21 points are spent in F1 while F2 holds the whole
+pool. The pool byte reads 21 in both. The accepted range is 0 to 21, as in PES 2018.
+
 ## Edits and export
 
 - The imported bytes are copied; only `0xA3E46C..+4` and `0xA3E47C..+4` (Master League) or

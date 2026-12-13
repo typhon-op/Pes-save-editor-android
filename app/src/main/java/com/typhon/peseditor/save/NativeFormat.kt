@@ -142,10 +142,11 @@ object NativeFormat {
             return NativeProbe.Reject("declared size %d is not plausible".format(declared))
         }
         val version = readLe32(data, VERSION_OFFSET).toInt()
-        val game = gameFor(version)
+        val pesGame = PesGame.forMarker(version)
             ?: return NativeProbe.Reject(
-                "version marker $version is not a PES 2018 marker (67/80/81); PES 2017 saves are not supported"
+                "version marker $version is not a PES 2017 (25) or PES 2018 (67/80/81) marker"
             )
+        val game = gameFor(version)
 
         val typeCode = readLe32(data, TYPE_OFFSET).toInt()
         val type = NativeSaveType.from(typeCode)
@@ -153,7 +154,7 @@ object NativeFormat {
         val sizeEvidence = when {
             expected == null -> "declared size $declared"
             type == NativeSaveType.SYSTEM -> "declared size $declared matches the payload length"
-            declared == expected.toLong() -> "declared size 0x%X matches the %s table".format(declared, game.displayName)
+            declared == expected.toLong() -> "declared size 0x%X matches the %s table".format(declared, pesGame.label)
             else -> "declared size 0x%X differs from the usual 0x%X".format(declared, expected)
         }
         return NativeProbe.Match(
@@ -163,7 +164,8 @@ object NativeFormat {
                 declaredSize = declared,
                 headerSize = HEADER_TAG,
                 game = game,
-                gameEvidence = "version marker $version -> ${game.displayName}; $sizeEvidence",
+                pesGame = pesGame,
+                gameEvidence = "version marker $version -> ${pesGame.label}; $sizeEvidence",
                 integrity = data.copyOfRange(INTEGRITY_OFFSET, INTEGRITY_OFFSET + INTEGRITY_SIZE)
             )
         )
@@ -173,6 +175,8 @@ object NativeFormat {
         67, 80, 81 -> GameProfile.PES2018
         else -> null
     }
+
+    fun pesGameFor(version: Int): PesGame? = PesGame.forMarker(version)
 
     /** Reads a fixed-width, NUL-terminated name field. */
     fun decodeName(data: ByteArray, offset: Int, width: Int): String {
@@ -232,12 +236,15 @@ data class NativeHeader(
     val versionMarker: Int,
     val declaredSize: Long,
     val headerSize: Int,
+    /** The Xbox 360 profile, set for PES 2018 only; the native editor uses [pesGame]. */
     val game: GameProfile?,
     val gameEvidence: String,
-    val integrity: ByteArray
+    val integrity: ByteArray,
+    /** The game this payload belongs to, from the version marker. */
+    val pesGame: PesGame? = null
 ) {
-    val gameLabel: String get() = game?.displayName ?: "Unknown PES build"
-    val readable: Boolean get() = game != null && type != NativeSaveType.OTHER
+    val gameLabel: String get() = pesGame?.label ?: game?.displayName ?: "Unknown PES build"
+    val readable: Boolean get() = pesGame != null && type != NativeSaveType.OTHER
 }
 
 sealed class NativeProbe {

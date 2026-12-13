@@ -1,7 +1,7 @@
 # Feature matrix
 
-Scope: **PES 2018, Xbox 360 Europe, Master League and Become a Legend focus points**, on
-Android 10+.
+Scope: **PES 2017 and PES 2018, Xbox 360 Europe, Master League and Become a Legend focus
+points**, on Android 10+.
 
 Legend: **Verified** = an automated JVM test exercises it; **Implemented** = wired end to end but
 not covered by a device test; **Unavailable** = not decoded or out of scope, so it is not offered.
@@ -13,7 +13,9 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Native-port backup ZIP (ZIP of `saves/<package>/data.bin`) | Verified |
 | A single `data.bin` chosen directly | Verified |
 | PES 2018 version markers 67, 80, 81 | Verified |
-| PES 2017 refused with a reason | Verified |
+| PES 2017 version marker 25 | Verified |
+| A save of the other game is refused with a message | Verified |
+| Game switch at the top of the screen, state dropped on switch | Implemented; the screen was not run |
 | Structure probe before any table is trusted | Verified |
 | PES 2018 Master League package selected automatically | Verified |
 | Become a Legend package selected when there is no Master League package | Verified |
@@ -50,6 +52,18 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Automatic snapshot before the edit | Verified |
 | Process-death recovery of a focus-points edit | Verified on the JVM: record fields, working copy, hashes and value check (`BalSessionTest`) |
 | Undo and revert after a restore | Verified on the JVM at the record and value level; the screen buttons were not clicked |
+
+## PES 2017
+
+| Feature | Status |
+| --- | --- |
+| Transfer budget `0x867968` reads 58,694,800 and 62,485,300 | Verified on the two supplied saves |
+| One word written; every other byte and archive entry kept | Verified |
+| Export and re-import read the exact value | Verified |
+| Focus points `0x9BCBE5`, range 0 – 21, pool byte 21 | Verified on the two supplied saves |
+| One byte written; area counters and pool untouched | Verified |
+| Session, backup and revert of a 2017 edit | Verified on the JVM (`Pes2017Test`) |
+| Salary budget / salary cap | **Not verified: not offered**; the save that would settle it is listed in `docs/SAVE_FORMAT.md` |
 
 ## Export and recovery
 

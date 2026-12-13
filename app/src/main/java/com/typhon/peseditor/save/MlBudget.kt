@@ -1,9 +1,9 @@
 package com.typhon.peseditor.save
 
 /**
- * Master League money in a PES 2018 native-port `data.bin`.
+ * Master League money in a native-port `data.bin`, per game.
  *
- * Measured on the user's three real saves of one career (`save1`..`save3`):
+ * ## PES 2018 (verified on three real saves of one career)
  *
  * ```
  * 0xA3E46C  u32 BE  transfer budget / 100     676002, 473358, 473358
@@ -11,93 +11,178 @@ package com.typhon.peseditor.save
  * ```
  *
  * The transfer word matches the game's Transfer Budget exactly (67,600,200 and 47,335,800).
- *
  * The Salary Budget on the finance screen is **not** stored: the game shows the salary cap
- * minus the squad's wages. That is why the cap word is identical in all three saves while the
- * screen shows 31,560,600, 74,613,400 and 72,613,400. Wages are not stored as one number
- * either, so an absolute salary must be written as a delta to the cap:
+ * minus the squad's wages. Wages are not stored as one number either, so an absolute salary is
+ * written as a delta to the cap: `newCap = (cap - salaryShown) + newSalaryShown`.
  *
- *     wages  = cap - salaryShown
- *     newCap = wages + newSalaryShown
+ * ## PES 2017 (verified on the two supplied Master League saves, S1 and S2)
  *
- * [capFor] performs that arithmetic and refuses impossible inputs.
+ * ```
+ * 0x867968  u32 BE  transfer budget / 100     586948 (58,694,800) and 624853 (62,485,300)
+ * ```
+ *
+ * Both words match the two screenshots of the same career exactly, and the word increases by
+ * 37,905 units (3,790,500) after the sale of DANI ROMERA, the fee the game reported. The five
+ * words after it and the two words before it are zero in both saves, which is the trust rule.
+ *
+ * The PES 2017 salary cap was **not** found and is not offered: see `docs/SAVE_FORMAT.md`.
  */
 object MlBudget {
 
-    /** Transfer budget, u32 BE, counted in hundreds. */
+    /** Transfer budget, u32 BE, counted in hundreds. PES 2018. */
     const val TRANSFER_OFFSET = 0xA3E46C
 
-    /** Salary cap, u32 BE, counted in hundreds, sixteen bytes after the transfer word. */
+    /** Salary cap, u32 BE, counted in hundreds, sixteen bytes after the transfer word. PES 2018. */
     const val SALARY_OFFSET = 0xA3E47C
 
     const val SALARY_GAP = 16
 
-    /** The save counts hundreds. */
+    /** PES 2017 transfer budget, u32 BE, counted in hundreds. */
+    const val TRANSFER_OFFSET_2017 = 0x867968
+
+    /** The save counts hundreds in both games. */
     const val UNIT = 100L
 
-    /** The largest value either word may hold. */
+    /** The largest value the editor accepts; also the largest the screen must show. */
     const val MAX = 999_999_900L
 
     private const val MAX_UNITS = MAX / UNIT
-    private const val HEADER_BYTES = 0x50
-    private val ZERO_GAPS = intArrayOf(4, 8, 12, 20, 24, 28)
+    internal const val HEADER_BYTES = 0x50
 
+    /** Transfer budget and salary cap, in displayed units. */
     data class Values(val transfer: Long, val salaryCap: Long)
 
-    fun read(data: ByteArray): Values? {
-        if (!trusted(data)) return null
-        return Values(u32(data, TRANSFER_OFFSET) * UNIT, u32(data, SALARY_OFFSET) * UNIT)
-    }
+    /** Formats by game. PES 2018 has no argument, so old callers keep working. */
+    val PES2018 = BudgetFormat(
+        game = PesGame.PES2018,
+        transferOffset = TRANSFER_OFFSET,
+        salaryOffset = SALARY_OFFSET,
+        unit = UNIT,
+        max = MAX
+    )
 
-    /** Writes both words in place; false when the block is not trusted or a value is out of range. */
-    fun write(data: ByteArray, transfer: Long, salaryCap: Long): Boolean {
-        if (transfer !in 0..MAX || salaryCap !in 0..MAX) return false
-        if (!trusted(data)) return false
-        put32(data, TRANSFER_OFFSET, transfer / UNIT)
-        put32(data, SALARY_OFFSET, salaryCap / UNIT)
-        return true
-    }
+    val PES2017 = BudgetFormat(
+        game = PesGame.PES2017,
+        transferOffset = TRANSFER_OFFSET_2017,
+        salaryOffset = null,
+        unit = UNIT,
+        max = MAX
+    )
 
-    /**
-     * The cap to write so the finance screen shows [newShown], given that it shows
-     * [currentShown] now. Returns null when the current value is larger than the cap or the
-     * result would leave the allowed range.
-     */
-    fun capFor(cap: Long, currentShown: Long, newShown: Long): Long? {
-        if (currentShown !in 0..cap) return null
-        if (newShown !in 0..MAX) return null
-        val wages = cap - currentShown
-        val newCap = wages + newShown
-        return if (newCap in 0..MAX) newCap else null
-    }
+    fun forGame(game: PesGame): BudgetFormat = if (game == PesGame.PES2017) PES2017 else PES2018
 
-    /** Wage bill implied by the cap and the salary the game shows. */
-    fun wages(cap: Long, salaryShown: Long): Long? =
-        if (salaryShown in 0..cap) cap - salaryShown else null
+    fun read(data: ByteArray): Values? = PES2018.read(data)
 
-    fun trusted(data: ByteArray): Boolean {
-        if (data.size < HEADER_BYTES) return false
-        if (TRANSFER_OFFSET - 8 < HEADER_BYTES || SALARY_OFFSET + 4 > data.size) return false
-        val before = u32(data, TRANSFER_OFFSET - 8)
-        if (before != u32(data, TRANSFER_OFFSET - 4) || before !in 1..4000) return false
-        for (gap in ZERO_GAPS) {
-            if (u32(data, TRANSFER_OFFSET + gap) != 0L) return false
-        }
-        val transfer = u32(data, TRANSFER_OFFSET)
-        val salary = u32(data, SALARY_OFFSET)
-        return transfer <= MAX_UNITS && salary <= MAX_UNITS && (transfer > 0 || salary > 0)
-    }
+    fun write(data: ByteArray, transfer: Long, salaryCap: Long): Boolean =
+        PES2018.write(data, transfer, salaryCap)
 
-    private fun u32(data: ByteArray, offset: Int): Long =
+    fun capFor(cap: Long, currentShown: Long, newShown: Long): Long? =
+        PES2018.capFor(cap, currentShown, newShown)
+
+    fun wages(cap: Long, salaryShown: Long): Long? = PES2018.wages(cap, salaryShown)
+
+    fun trusted(data: ByteArray): Boolean = PES2018.trusted(data)
+
+    internal fun u32(data: ByteArray, offset: Int): Long =
         ((data[offset].toLong() and 0xFF) shl 24) or
             ((data[offset + 1].toLong() and 0xFF) shl 16) or
             ((data[offset + 2].toLong() and 0xFF) shl 8) or
             (data[offset + 3].toLong() and 0xFF)
 
-    private fun put32(data: ByteArray, offset: Int, value: Long) {
+    internal fun put32(data: ByteArray, offset: Int, value: Long) {
         data[offset] = (value ushr 24).toByte()
         data[offset + 1] = (value ushr 16).toByte()
         data[offset + 2] = (value ushr 8).toByte()
         data[offset + 3] = value.toByte()
+    }
+}
+
+/** One game's Master League money words, with that game's offsets and trust rule. */
+class BudgetFormat(
+    val game: PesGame,
+    /** Transfer budget, u32 BE, counted in [unit]. */
+    val transferOffset: Int,
+    /** Salary cap, u32 BE, counted in [unit]; null when this game's cap is not verified. */
+    val salaryOffset: Int?,
+    val unit: Long,
+    val max: Long
+) {
+    /** True when the salary cap word of this game was measured on real saves. */
+    val salarySupported: Boolean get() = salaryOffset != null
+
+    private val maxUnits: Long get() = max / unit
+
+    fun read(data: ByteArray): MlBudget.Values? {
+        if (!trusted(data)) return null
+        val transfer = MlBudget.u32(data, transferOffset) * unit
+        val cap = salaryOffset?.let { MlBudget.u32(data, it) * unit } ?: 0L
+        return MlBudget.Values(transfer, cap)
+    }
+
+    /** Writes the words this game supports; false when the block is not trusted or out of range. */
+    fun write(data: ByteArray, transfer: Long, salaryCap: Long): Boolean {
+        if (!trusted(data)) return false
+        if (transfer !in 0..max) return false
+        if (salaryOffset == null) {
+            if (salaryCap != 0L) return false
+            MlBudget.put32(data, transferOffset, transfer / unit)
+            return true
+        }
+        if (salaryCap !in 0..max) return false
+        MlBudget.put32(data, transferOffset, transfer / unit)
+        MlBudget.put32(data, salaryOffset, salaryCap / unit)
+        return true
+    }
+
+    /**
+     * The cap to write so the finance screen shows [newShown], given that it shows
+     * [currentShown] now. Null when this game has no verified cap word, or the inputs are
+     * impossible.
+     */
+    fun capFor(cap: Long, currentShown: Long, newShown: Long): Long? {
+        if (!salarySupported) return null
+        if (currentShown !in 0..cap) return null
+        if (newShown !in 0..max) return null
+        val wages = cap - currentShown
+        val newCap = wages + newShown
+        return if (newCap in 0..max) newCap else null
+    }
+
+    /** Wage bill implied by the cap and the salary the game shows. */
+    fun wages(cap: Long, salaryShown: Long): Long? =
+        if (!salarySupported) null else if (salaryShown in 0..cap) cap - salaryShown else null
+
+    fun trusted(data: ByteArray): Boolean {
+        if (data.size < MlBudget.HEADER_BYTES) return false
+        return when (game) {
+            PesGame.PES2018 -> trusted2018(data)
+            PesGame.PES2017 -> trusted2017(data)
+        }
+    }
+
+    private fun trusted2018(data: ByteArray): Boolean {
+        val salary = salaryOffset ?: return false
+        if (transferOffset - 8 < MlBudget.HEADER_BYTES || salary + 4 > data.size) return false
+        val before = MlBudget.u32(data, transferOffset - 8)
+        if (before != MlBudget.u32(data, transferOffset - 4) || before !in 1..4000) return false
+        for (gap in intArrayOf(4, 8, 12, 20, 24, 28)) {
+            if (MlBudget.u32(data, transferOffset + gap) != 0L) return false
+        }
+        val transfer = MlBudget.u32(data, transferOffset)
+        val cap = MlBudget.u32(data, salary)
+        return transfer <= maxUnits && cap <= maxUnits && (transfer > 0 || cap > 0)
+    }
+
+    /**
+     * The PES 2017 block: the transfer word is surrounded by seven zero words.
+     * Measured on S1 and S2, where all seven read zero.
+     */
+    private fun trusted2017(data: ByteArray): Boolean {
+        if (transferOffset - 8 < MlBudget.HEADER_BYTES || transferOffset + 24 > data.size) return false
+        for (gap in intArrayOf(-8, -4, 4, 8, 12, 16, 20)) {
+            if (MlBudget.u32(data, transferOffset + gap) != 0L) return false
+        }
+        val transfer = MlBudget.u32(data, transferOffset)
+        return transfer in 1..maxUnits
     }
 }

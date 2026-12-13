@@ -6,6 +6,21 @@
 `Focus+.zip`, unmodified. They hold the same career (A. IWOBI, Arsenal FC, 8/8/2017) with 0 and 21
 focus points. `BalFocusTest` always runs on them.
 
+## PES 2017 saves (committed)
+
+`app/src/test/resources/pes17/` holds the four archives from the supplied `P17.zip` and
+`focus17.zip`, unmodified:
+
+| File | Source | Holds |
+| --- | --- | --- |
+| `ml-s1.zip` | `P17.zip` → S1 | Master League, transfer 58,694,800 |
+| `ml-s2.zip` | `P17.zip` → S2 | Master League, transfer 62,485,300 |
+| `bal-f1.zip` | `focus17.zip` → F1 | Become a Legend, 21 points spent, 0 left |
+| `bal-f2.zip` | `focus17.zip` → F2 | Become a Legend, 21 points left |
+
+`Pes2017Test` runs on them. The PES 2017 salary cap is not present in these files as a word, so
+it is not tested or offered.
+
 ## Private save fixtures (not committed)
 
 The real-save tests read user save data from `fixtures/raw/`. These files are private, are
