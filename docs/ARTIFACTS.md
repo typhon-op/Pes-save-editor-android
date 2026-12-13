@@ -1,26 +1,22 @@
 # Build artifacts
 
-## No release was published from this tree
-
-No APK was built or uploaded during the current work, and nothing was pushed. This page records
-what exists and what it is.
-
-## `release/` directory
+## Unsigned release APK
 
 | | |
 | --- | --- |
 | File | `release/pes2018_ml_budget_editor_unsigned.apk` |
 | Metadata | `release/RELEASE.json` |
-| Size | 1,928,714 bytes |
-| SHA-256 | `9f6e0ebf8547d47d91855e37eee0f4409169baf21bf71bf54b13019dbad59199` |
-| Version | 0.1, versionCode 9 |
+| Package | `com.typhon.peseditor` |
+| Size | 1,950,270 bytes |
+| SHA-256 | `53ac28459ede0bc2fa02b5b51c33a7ad646e88038bb408be0eb59c9f16fcecfb` |
+| Version | 0.1-unsigned, versionCode 9 |
 | minSdk / targetSdk | 29 / 34 |
-| Signed | No. Android will not install it until it is signed. |
+| Source commit | `2a45ada9defa1874cb8ebacb57bc26bba96ef09d` |
+| Signed | No. `apksigner verify` reports `DOES NOT VERIFY` and no signature files are in the archive. Android will not install it until it is signed. |
 
-**This APK predates the current source.** It was built before the session and durability work
-and before the documentation, backup-code and UI changes in this tree. It does not contain the
-current code. Rebuild it from source when a new release is authorised; do not treat this file
-as a description of the current app.
+The APK is the `releaseUnsigned` build of that commit: R8 minified, not debuggable, and never
+signed. It was not attached to a GitHub release. No real-save or in-game test was done, because
+the private fixtures are absent and no device was used.
 
 ## Rebuilding
 

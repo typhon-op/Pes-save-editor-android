@@ -1,11 +1,13 @@
 {
   "schema": 1,
+  "package": "com.typhon.peseditor",
   "versionCode": 9,
-  "versionName": "0.1",
+  "versionName": "0.1-unsigned",
   "apk": "pes2018_ml_budget_editor_unsigned.apk",
-  "sha256": "9f6e0ebf8547d47d91855e37eee0f4409169baf21bf71bf54b13019dbad59199",
-  "size": 1928714,
+  "sha256": "53ac28459ede0bc2fa02b5b51c33a7ad646e88038bb408be0eb59c9f16fcecfb",
+  "size": 1950270,
   "unsigned": true,
   "minSdk": 29,
-  "targetSdk": 34
+  "targetSdk": 34,
+  "sourceCommit": "2a45ada9defa1874cb8ebacb57bc26bba96ef09d"
 }
