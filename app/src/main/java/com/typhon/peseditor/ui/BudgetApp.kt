@@ -59,6 +59,8 @@ fun TyphonRoot(
     state: BudgetState,
     onImport: () -> Unit,
     onExport: () -> Unit,
+    onShareExport: () -> Unit,
+    onOpenExport: () -> Unit,
     onGithub: () -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
@@ -94,6 +96,10 @@ fun TyphonRoot(
                             }
                             Spacer(Modifier.height(10.dp))
                             FocusCard(state, Modifier.fillMaxWidth())
+                            if (state.lastExport != null) {
+                                Spacer(Modifier.height(10.dp))
+                                ExportCard(state, onShareExport, onOpenExport)
+                            }
                             Spacer(Modifier.height(10.dp))
                             StorageCard(state)
                         } else {
@@ -107,6 +113,10 @@ fun TyphonRoot(
                             }
                             Spacer(Modifier.height(10.dp))
                             FocusCard(state, Modifier.fillMaxWidth())
+                            if (state.lastExport != null) {
+                                Spacer(Modifier.height(10.dp))
+                                ExportCard(state, onShareExport, onOpenExport)
+                            }
                             Spacer(Modifier.height(10.dp))
                             StorageCard(state)
                         }
@@ -563,6 +573,55 @@ private fun StorageCard(state: BudgetState) {
     }
 }
 
+/**
+ * The proof that an export finished: the exact name, folder, size and SHA-256 of the file that
+ * was read back from Downloads, with the two actions the user needs next.
+ */
+@Composable
+private fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> Unit) {
+    val summary = state.lastExport ?: return
+    val pal = LocalPalette.current
+    GlassPanel(Modifier.fillMaxWidth(), accent = pal.accent, glow = true) {
+        SectionHeader(
+            "Export completed successfully",
+            "The ZIP file is ready to transfer to your console",
+            pal.accent
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "File: ${summary.fileName}",
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+            color = pal.text,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            "Location: ${summary.folder}/",
+            style = MaterialTheme.typography.bodySmall,
+            color = pal.textMuted
+        )
+        Text(
+            "Size: ${sizeText(summary.size)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = pal.textMuted
+        )
+        Text(
+            "SHA-256: ${summary.sha256}",
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ActionButton("Share", onShare, accent = pal.accent, compact = true, filled = true)
+            ActionButton("Open", onOpen, accent = pal.accent, compact = true)
+            ActionButton("Hide", { state.dismissExport() }, accent = pal.textMuted, compact = true)
+        }
+    }
+}
+
 private fun sizeText(bytes: Long): String = when {
     bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
     bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
@@ -584,7 +643,7 @@ private fun BottomBar(state: BudgetState) {
         Text(
             status,
             style = MaterialTheme.typography.bodySmall,
-            color = if (state.lastExported != null && state.banner?.startsWith("Exported") == true) {
+            color = if (state.lastExport != null) {
                 pal.accent
             } else pal.textMuted,
             maxLines = 1,

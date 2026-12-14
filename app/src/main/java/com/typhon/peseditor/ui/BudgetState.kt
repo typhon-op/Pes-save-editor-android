@@ -6,7 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.typhon.peseditor.BuildConfig
 import com.typhon.peseditor.core.Hashing
+import com.typhon.peseditor.export.ExportArchiveBuilder
+import com.typhon.peseditor.export.ExportFile
 import com.typhon.peseditor.export.ExportResult
+import com.typhon.peseditor.export.ExportSummary
 import com.typhon.peseditor.export.MediaExport
 import com.typhon.peseditor.save.BalFocus
 import com.typhon.peseditor.save.BalSession
@@ -145,6 +148,10 @@ class BudgetState(
     var lastError by mutableStateOf<String?>(null)
     var lastExported by mutableStateOf<String?>(null)
 
+    /** The last file that was actually published, or null when none was written yet. */
+    var lastExport by mutableStateOf<ExportSummary?>(null)
+        private set
+
     var themePanel by mutableStateOf(false)
     var confirmImport by mutableStateOf(false)
 
@@ -275,6 +282,7 @@ class BudgetState(
         balDraft = ""
         recovered = false
         lastExported = null
+        lastExport = null
         sessions?.clear()
         banner = "${next.label} editor selected. Import a ${next.label} save."
     }
@@ -391,6 +399,7 @@ class BudgetState(
             salaryNewDraft = ""
             balDraft = focus?.focusPoints?.toString().orEmpty()
             lastExported = null
+            lastExport = null
             banner = when {
                 values != null -> "${master!!.save.header.gameLabel} Master League loaded"
                 focus != null -> "${legend!!.save.header.gameLabel} Become a Legend loaded"
@@ -618,12 +627,22 @@ class BudgetState(
         }
     }
 
-    /** MediaStore Downloads is the only export route. */
+    /**
+     * Builds the edited save, verifies it, puts it in a ZIP and writes that ZIP to the game's
+     * Downloads folder. Every stage is shown only after the stage before it passed, and every
+     * failure names its stage. Nothing is reported as exported unless the file was read back from
+     * storage, byte for byte, and the archive inside it opened again.
+     */
     fun exportToDownloads() {
+        if (busy != null) return
         val current = pkg
         val legend = balPkg
-        if (current == null && legend == null) return
-        val runner = exporter ?: run {
+        if (current == null && legend == null) {
+            lastError = "Import a save before you export."
+            return
+        }
+        val runner = exporter
+        if (runner == null) {
             lastError = "Export is not available on this device."
             return
         }
@@ -631,69 +650,126 @@ class BudgetState(
         working?.let { if (current != null) replacements[current.dataPath] = it }
         balWorking?.let { if (legend != null) replacements[legend.dataPath] = it }
         if (replacements.isEmpty()) {
-            lastError = "Press SAVE CHANGES before you export."
+            lastError = "Export stage 'building save' failed: press SAVE CHANGES before you export."
             return
         }
-        val gameName = game.label.replace(" ", "")
-        val fallback = if (current == null) "$gameName-BAL" else "$gameName-ML"
-        val base = (sourceName ?: fallback).substringBeforeLast('.').ifBlank { fallback }
-        val extension = if (backup?.archive == true) "zip" else "bin"
-        val folder = "Download/$gameName"
+        val source = backup
+        if (source == null) {
+            lastError = "Export stage 'building save' failed: the imported save is no longer in " +
+                "memory. Import it again."
+            return
+        }
+        val snapshotStore = snapshots
+        val id = snapshotId
+        if (snapshotStore != null && id == null) {
+            lastError = "Export stage 'building save' failed: the stored original is missing. " +
+                "Import the save again."
+            return
+        }
+        val masterLeague = current != null
+        val zipName = ExportArchiveBuilder.fileName(game, masterLeague)
+        val folder = ExportArchiveBuilder.folder(game)
+        val edited = current ?: legend ?: return
+        val entryName = edited.dataPath.substringAfterLast('/')
+            .ifBlank { zipName.removeSuffix(".zip") + ".bin" }
         val ticket = coordinator.ticket("export")
+        // Set before the coroutine starts, so the screen shows the first stage immediately.
+        busy = "Building save..."
         scope.launch {
-            busy = "Rebuilding save"
             try {
                 coordinator.execute(ticket) {
-                    snapshots?.let { snapshotStore ->
-                        val id = snapshotId ?: return@execute
-                        withContext(Dispatchers.IO) {
-                            snapshotStore.bytes(id, sourceBytesSize)
-                        }
+                    if (snapshotStore != null && id != null) {
+                        withContext(Dispatchers.IO) { snapshotStore.bytes(id, sourceBytesSize) }
                     }
-                    val source = backup ?: return@execute
-                    val expected = withContext(Dispatchers.Default) {
+                    val rebuilt = withContext(Dispatchers.Default) {
                         if (source.archive) source.rebuild(replacements) else replacements.values.first()
                     }
-                    val issue = withContext(Dispatchers.Default) { verify(expected, replacements) }
+                    if (rebuilt.isEmpty()) {
+                        lastError = "Export stage 'building save' failed: the rebuilt save is " +
+                            "empty. Nothing was written."
+                        return@execute
+                    }
+
+                    busy = "Verifying save..."
+                    val issue = withContext(Dispatchers.Default) { verify(rebuilt, replacements) }
                     if (issue != null) {
                         lastError = issue
                         return@execute
                     }
+
                     val plan = StoragePlan.check(
                         StoragePlan.Stage.VERIFY,
                         snapshotBytes = sourceBytesSize,
                         workingBytes = replacements.values.sumOf { it.size.toLong() },
-                        archiveBytes = expected.size.toLong(),
+                        archiveBytes = rebuilt.size.toLong(),
                         snapshots = snapshots?.list()?.size ?: 1,
                         available = availableBytes()
                     )
                     if (!plan.ok) {
-                        lastError = plan.message
+                        lastError = "Export stage 'creating ZIP archive' failed: ${plan.message}"
                         return@execute
                     }
+
+                    busy = "Creating ZIP archive..."
+                    val archive = withContext(Dispatchers.Default) {
+                        ExportFile(zipName, folder, ExportArchiveBuilder.wrap(rebuilt, entryName))
+                    }
+                    // An archive save keeps its own entries; a bare save is one wrapped entry.
+                    val expected = if (ExportArchiveBuilder.isZip(rebuilt)) {
+                        replacements.toMap()
+                    } else {
+                        mapOf(entryName to rebuilt)
+                    }
+                    val zipIssue = withContext(Dispatchers.Default) {
+                        ExportArchiveBuilder.verify(archive.bytes, expected)
+                    }
+                    if (zipIssue != null) {
+                        lastError = "Export stage 'creating ZIP archive' failed: $zipIssue " +
+                            "Nothing was written."
+                        return@execute
+                    }
+
+                    busy = "Saving to Downloads..."
                     val result = withContext(Dispatchers.IO) {
-                        runner.export(expected, "$base-TYPHON", extension, folder)
+                        runner.export(archive.bytes, archive.fileName, archive.folder) { stored ->
+                            ExportArchiveBuilder.verify(stored, expected)
+                        }
                     }
                     when (result) {
                         is ExportResult.Published -> {
-                            lastExported = sourceName
+                            lastExport = ExportSummary(
+                                fileName = archive.fileName,
+                                folder = archive.folder,
+                                size = archive.size,
+                                sha256 = archive.sha256,
+                                uri = result.uri
+                            )
+                            lastExported = archive.fileName
                             banner = result.message
+                            refreshStorage()
                         }
                         is ExportResult.Failed -> lastError = result.message
                         is ExportResult.Refused -> lastError = result.message
-                        ExportResult.Nothing -> lastError = "The export did not start."
+                        ExportResult.Nothing -> lastError =
+                            "Export stage 'saving to Downloads' failed: the export did not start."
                     }
                 }
             } catch (e: StaleOperationException) {
                 lastError = "A newer action replaced this export. Nothing was exported."
             } catch (e: CancellationException) {
-                banner = "The export was cancelled."
+                banner = "The export was cancelled before the file was published."
             } catch (e: Exception) {
-                lastError = "Export failed: ${e.message}"
+                lastError = "Export stage 'saving to Downloads' failed: " +
+                    "${e.message ?: e.javaClass.simpleName}"
             } finally {
                 busy = null
             }
         }
+    }
+
+    /** Hides the export result card. The file stays in Downloads. */
+    fun dismissExport() {
+        lastExport = null
     }
 
     /** Restores an unfinished session after a process death. */

@@ -78,7 +78,13 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Byte check outside the two budget words | Verified |
 | Save size must not change | Verified |
 | `0x30` integrity block preserved | Verified |
-| Write to Downloads through MediaStore with a temp file and journal | Implemented; needs a device |
+| The delivered file is a ZIP: `PES2017_ML_Export.zip` or `PES2018_ML_Export.zip` | Verified by `ExportArchiveTest` |
+| The ZIP goes to `Download/PES2017/` or `Download/PES2018/` | Name and folder verified by `ExportArchiveTest`; the MediaStore write needs a device |
+| The ZIP is opened and extracted again, and the edited entries compared, before writing | Verified by `ExportArchiveTest` and `MediaExportTest` |
+| The stored file is read back and checked again before it is published | Verified by `MediaExportTest` |
+| Staged progress: building, verifying, creating the ZIP, saving to Downloads | Implemented; the screen was not viewed |
+| Success card with name, folder, size, SHA-256, Share and Open | Implemented; the screen was not viewed |
+| Write to Downloads through MediaStore with a pending row and journal | Implemented; needs a device |
 | Recovery of an interrupted export at the next start | Implemented; needs a device |
 | Session committed before in-memory state changes | Verified |
 | Session restore after process death | Implemented; restore path covered by `StorageAndSnapshotTest`, `SessionTransactionTest` and `BalSessionTest` |

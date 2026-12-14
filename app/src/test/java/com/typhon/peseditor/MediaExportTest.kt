@@ -110,7 +110,7 @@ class MediaExportTest {
 
     private fun export(gateway: FakeGateway, journal: ExportJournal, bytes: ByteArray): ExportResult =
         MediaExport(gateway, journal, app, clock = { 1L }, newId = { "abcdef0123456789" })
-            .export(bytes, "PES2018_ML-TYPHON", "zip")
+            .export(bytes, "PES2018_ML_Export.zip")
 
     @Test
     fun `export publishes only after a matching read-back`() {
@@ -315,12 +315,12 @@ class MediaExportTest {
     }
 
     @Test
-    fun `a token that is not the exact file suffix is refused`() {
+    fun `a similar but different name is refused`() {
         val token = "8888888888888888"
         val bytes = ByteArray(16) { 4 }
         val gateway = FakeGateway()
         val uri = gateway.insertPending(
-            "PES2018_ML-TYPHON-$token-copy.zip",
+            "PES2018_ML_Export-copy.zip",
             MediaExport.MIME,
             bytes.size.toLong(),
             MediaExport.FOLDER
@@ -328,13 +328,52 @@ class MediaExportTest {
         gateway.rows.getValue(uri).data = bytes
         val journal = journal()
         journal.save(
-            ExportRecord(token, "x", null, Hashing.sha256(bytes), bytes.size.toLong(), ExportState.WRITING, 1)
+            ExportRecord(
+                token,
+                "PES2018_ML_Export.zip",
+                null,
+                Hashing.sha256(bytes),
+                bytes.size.toLong(),
+                ExportState.WRITING,
+                1
+            )
         )
 
         val result = MediaExport(gateway, journal, app).recover()
 
         assertTrue("result was $result", result is ExportResult.Refused)
         assertNotNull(gateway.rows[uri])
+    }
+
+    @Test
+    fun `an interrupted export is found by its exact name when the uri is gone`() {
+        val bytes = ByteArray(24) { 6 }
+        val gateway = FakeGateway()
+        val uri = gateway.insertPending(
+            "PES2018_ML_Export.zip",
+            MediaExport.MIME,
+            bytes.size.toLong(),
+            MediaExport.FOLDER
+        )!!
+        gateway.rows.getValue(uri).data = bytes
+        val journal = journal()
+        journal.save(
+            ExportRecord(
+                "abcdef0123456789",
+                "PES2018_ML_Export.zip",
+                null,
+                Hashing.sha256(bytes),
+                bytes.size.toLong(),
+                ExportState.WRITING,
+                1
+            )
+        )
+
+        val result = MediaExport(gateway, journal, app).recover()
+
+        assertTrue("result was $result", result is ExportResult.Published)
+        assertFalse("the finished file must be visible", gateway.rows.values.single().pending)
+        assertNull(journal.load())
     }
 
     @Test
@@ -403,9 +442,42 @@ class MediaExportTest {
     fun `the export uses the folder the caller asked for`() {
         val gateway = FakeGateway()
         val result = MediaExport(gateway, journal(), app, newId = { "abcdef0123456789" })
-            .export(byteArrayOf(1, 2, 3), "PES2017_ML-TYPHON", "zip", "Download/PES2017")
+            .export(byteArrayOf(1, 2, 3), "PES2017_ML_Export.zip", "Download/PES2017")
 
         assertTrue("result was $result", result is ExportResult.Published)
         assertEquals("Download/PES2017", gateway.lastFolder)
+        assertEquals("PES2017_ML_Export.zip", gateway.rows.values.single().name)
+    }
+
+    @Test
+    fun `a stored archive that fails its own check is never published`() {
+        val gateway = FakeGateway()
+        val journal = journal()
+        val result = MediaExport(gateway, journal, app, newId = { "abcdef0123456789" })
+            .export(byteArrayOf(1, 2, 3), "PES2018_ML_Export.zip", verifyStored = {
+                "The ZIP archive holds no file."
+            })
+
+        assertTrue("result was $result", result is ExportResult.Failed)
+        val message = (result as ExportResult.Failed).message
+        assertTrue(message, message.contains("checking the ZIP contents"))
+        assertTrue("the unverified row must be removed", gateway.rows.isEmpty())
+        assertNull(journal.load())
+    }
+
+    @Test
+    fun `the stored archive check reads the bytes that were written`() {
+        val gateway = FakeGateway()
+        val bytes = ByteArray(64) { it.toByte() }
+        var seen: ByteArray? = null
+        val result = MediaExport(gateway, journal(), app, newId = { "abcdef0123456789" })
+            .export(bytes, "PES2018_ML_Export.zip", verifyStored = { stored ->
+                seen = stored
+                null
+            })
+
+        assertTrue("result was $result", result is ExportResult.Published)
+        assertNotNull(seen)
+        assertTrue(bytes.contentEquals(seen))
     }
 }

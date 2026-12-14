@@ -22,14 +22,15 @@ Scope: PES 2018 Xbox 360 Europe Master League budgets, Android 10+.
 | root | `MainActivity` |
 | `ui/` | `BudgetApp`, `BudgetState`, `EditorLayout`, `Components`, `Theme`, `ThemeStore`, `UpdateChecker` |
 | `save/` | `MlBudget`, `BackupImport`, `ExportCheck`, `NativeFormat`, `NativeWorkspace`, `SaveStore`, `SaveEngine`, `SnapshotStore`, `SessionStore`, `SessionCoordinator`, `FileSync`, `StoragePlan`, `StorageCleanup`, `Career*` (legacy, not used by the screen) |
-| `export/` | `MediaExport`, `MediaStoreGateway`, `ExportJournal` |
+| `export/` | `MediaExport`, `MediaStoreGateway`, `ExportJournal`, `ExportArchive` |
 | `core/`, `pes/`, `crypto/`, `stfs/` | hashing, legacy table readers, crypto and container code |
 
 ## Tests — `app/src/test/java/com/typhon/peseditor`
 
 Current suites: `ArchiveVerifyTest`, `BudgetRoundTripTest`, `CareerEditingTest`,
 `CareerFixtureTest`, `CareerFollowersTest`, `CareerSeparationTest`, `ExportJournalDurabilityTest`,
-`EditorLayoutTest`, `ExportFlowTest`, `FixtureStructureTest`, `MediaExportTest`, `MlBudgetTest`,
+`EditorLayoutTest`, `ExportArchiveTest`, `ExportFlowTest`, `FixtureStructureTest`,
+`MediaExportTest`, `MlBudgetTest`,
 `StorageCleanupTest`,
 `NativeImportTest`, `PesLayoutTest`,
 `RealBackupFixtureTest`, `RealSaveEditorTest`, `SavePipelineTest`, `SessionCoordinatorTest`,
@@ -44,7 +45,7 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew --no-daemon :app:testDebugUnitTest
 ```
 
-213 tests run, 36 skip because the private saves are absent.
+228 tests run, 36 skip because the private saves are absent.
 
 ## Private inputs — not in Git
 

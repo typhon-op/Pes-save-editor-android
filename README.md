@@ -118,8 +118,13 @@ in both saves; a larger value is refused rather than guessed.
 - An export is rebuilt, re-imported and compared before it is written: both budget words must
   read back exactly, no byte outside the two words may differ, and the save size may not change.
   The 32-byte block at `0x30` is preserved untouched.
-- The export goes to Downloads through MediaStore with a temp file, a journal record and a
+- The export goes to Downloads through MediaStore with a pending row, a journal record and a
   recovery pass at the next start.
+- **Export SAVE** builds the edited save, verifies it, puts it in a ZIP and writes
+  `PES2017_ML_Export.zip` to `Download/PES2017/` or `PES2018_ML_Export.zip` to
+  `Download/PES2018/`. The ZIP is opened and extracted again from the bytes that were stored
+  before any success is shown. The screen then shows the name, the folder, the size and the
+  SHA-256, with **Share** and **Open**. The screen was not viewed on a device.
 - The **Stored files** card shows the private space in use. **Free up space** removes old
   original copies and orphan session files. The active save and the newest original are always
   kept, so an export can still be re-checked. Unit tests cover the cleanup planner and the file
@@ -127,7 +132,7 @@ in both saves; a larger value is refused rather than guessed.
 
 ## Tests
 
-`./gradlew :app:testDebugUnitTest` — **213 tests, 0 failures, 36 skipped** on this tree.
+`./gradlew :app:testDebugUnitTest` — **228 tests, 0 failures, 36 skipped** on this tree.
 
 - `BalFocusTest` (11, new) — the two real Become a Legend saves in
   `app/src/test/resources/bal/`: detection, focus points read as 0 and 21, one-byte write, export
@@ -138,12 +143,15 @@ in both saves; a larger value is refused rather than guessed.
   unauthorized byte and archive entry preserved, imported payload and stored snapshot unchanged,
   damaged block refused.
 - `MlBudgetTest` (5) — offsets, scaling, the cap arithmetic and every refusal path.
-- `StorageCleanupTest` (9, new) — the cleanup plan keeps the active and the newest original,
+- `ExportArchiveTest` (12, new) — the ZIP the user receives: the per-game name and folder, an
+  archive save delivered unchanged, a bare package wrapped with its exact bytes, size and
+  SHA-256, and refusal of a missing entry, changed content, a non-ZIP or an empty file.
+- `StorageCleanupTest` (9) — the cleanup plan keeps the active and the newest original,
   removes older copies, never touches a name that is not a hash, ignores a repeated id, and
   the session prune removes only orphan generations and temporary files.
 - `SessionTransactionTest` (9), `SessionCoordinatorTest` (7), `ExportJournalDurabilityTest` (7),
-  `MediaExportTest` (16), `UpdateCheckerTest` (9), `StorageAndSnapshotTest` (7) — durability,
-  serialisation, export journal and update integrity.
+  `MediaExportTest` (19), `UpdateCheckerTest` (9), `StorageAndSnapshotTest` (7) — durability,
+  serialisation, export journal, the stored-archive check and update integrity.
 - `NativeImportTest` (14), `ArchiveVerifyTest` (3), `SavePipelineTest` (9),
   `SessionRoundTripTest` (3), `PesLayoutTest` (4), `CareerEditingTest` (11) — import router,
   container, crypto and legacy table tests.

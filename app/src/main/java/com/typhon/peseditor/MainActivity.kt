@@ -80,6 +80,35 @@ class MainActivity : ComponentActivity() {
                 if (uri != null) state.importFromUri(uri, queryDisplayName(uri))
             }
 
+            // Share and Open act on the exact Downloads row that was verified, so they cannot
+            // point at a different file or at a path that is not there.
+            val shareExport: () -> Unit = {
+                state.lastExport?.let { summary ->
+                    runCatching {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, Uri.parse(summary.uri))
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(send, "Share ${summary.fileName}")
+                        )
+                    }
+                }
+            }
+
+            val openExport: () -> Unit = {
+                state.lastExport?.let { summary ->
+                    runCatching {
+                        val view = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(Uri.parse(summary.uri), "application/zip")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(view)
+                    }
+                }
+            }
+
             TyphonRoot(
                 state = state,
                 onImport = {
@@ -93,6 +122,8 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 onExport = { state.exportToDownloads() },
+                onShareExport = shareExport,
+                onOpenExport = openExport,
                 onGithub = { openUrl(UpdateChecker.REPO_URL) },
                 onOpenUrl = openUrl
             )

@@ -22,6 +22,10 @@ interface MediaGateway {
     fun read(uri: String): InputStream
     fun row(uri: String): MediaRow?
     fun findByToken(token: String): List<MediaRow>
+
+    /** Rows that may be an interrupted export of [displayName], when its URI is gone. */
+    fun findByName(displayName: String): List<MediaRow> =
+        findByToken(displayName.substringBeforeLast('.', displayName))
     fun setPending(uri: String, pending: Boolean): Boolean
     fun delete(uri: String): Boolean
 }
@@ -38,7 +42,7 @@ sealed interface ExportResult {
             get() = if (recovered) {
                 "Export completed after restart. The file is visible in Downloads."
             } else {
-                "Export verified and published in Downloads."
+                "Export completed successfully. The ZIP file is ready to transfer to your console."
             }
     }
 
@@ -63,14 +67,21 @@ class MediaExport(
     private val newId: () -> String = { OperationIds.next() }
 ) {
 
+    /**
+     * Writes [bytes] to Downloads under exactly [fileName] in exactly [folder].
+     *
+     * [verifyStored] receives the bytes read back from the provider, once before publishing and
+     * once after. A non-null answer is a failure: the file stays unverified and is never reported
+     * as an export.
+     */
     fun export(
         bytes: ByteArray,
-        baseName: String,
-        extension: String,
-        folder: String = FOLDER
+        fileName: String,
+        folder: String = FOLDER,
+        verifyStored: ((ByteArray) -> String?)? = null
     ): ExportResult {
         val opId = newId()
-        val name = "$baseName-${opId}.$extension"
+        val name = fileName
         val hash = Hashing.sha256(bytes)
         var record = ExportRecord(
             opId = opId,
@@ -107,9 +118,17 @@ class MediaExport(
         // Read the file back and compare the bytes written with the bytes stored. The
         // provider's SIZE column is not used as the only evidence: Android leaves it at 0 while
         // a row is still pending, and comparing that to the written size failed every export.
-        val why = describeMismatch(record, readBack(uri))
+        val back = readBack(uri)
+        val why = describeMismatch(record, back)
         if (why != null) {
             return abandon(record, "Export stage 'read back' failed: $why Nothing was published.")
+        }
+        val contentWhy = back?.bytes?.let { stored -> verifyStored?.invoke(stored) }
+        if (contentWhy != null) {
+            return abandon(
+                record,
+                "Export stage 'checking the ZIP contents' failed: $contentWhy Nothing was published."
+            )
         }
         record = record.copy(state = ExportState.VERIFIED)
         journal.save(record)
@@ -118,14 +137,16 @@ class MediaExport(
             return abandon(record, "Export stage 'publish' failed: the file stays hidden. Nothing is visible in Downloads.")
         }
 
-        val visible = readBack(uri)
+                val visible = readBack(uri)
         val visibleWhy = describeMismatch(record, visible)
-        if (visible == null || visible.row.pending || visibleWhy != null) {
+        val visibleContentWhy = visible?.bytes?.let { stored -> verifyStored?.invoke(stored) }
+        if (visible == null || visible.row.pending || visibleWhy != null || visibleContentWhy != null) {
             // Published but unverified: never claim success, never delete a visible file.
             journal.save(record.copy(state = ExportState.FAILED))
             return ExportResult.Failed(
-                "Export stage 'verify after publishing' failed: $visibleWhy " +
-                "The file is in Downloads; check it before you use it."
+                "Export stage 'verify after publishing' failed: " +
+                    "${visibleWhy ?: visibleContentWhy} " +
+                    "The file is in Downloads; check it before you use it."
             )
         }
         journal.save(record.copy(state = ExportState.PUBLISHED))
@@ -155,7 +176,7 @@ class MediaExport(
         var row: MediaRow? = record.uri?.let { gateway.row(it) }
         var candidates = 0
         if (row == null) {
-            val found = gateway.findByToken(record.opId)
+            val found = gateway.findByName(record.requestedName)
             candidates = found.size
             if (candidates > 1) {
                 return ExportResult.Refused(
@@ -223,13 +244,15 @@ class MediaExport(
     }
 
     /** What the provider returns for one URI, read as bytes rather than trusted as metadata. */
-    private class ReadBack(val row: MediaRow, val length: Long, val sha256: String?)
+    private class ReadBack(val row: MediaRow, val bytes: ByteArray?) {
+        val length: Long get() = bytes?.size?.toLong() ?: -1L
+        val sha256: String? get() = bytes?.let { Hashing.sha256(it) }
+    }
 
     private fun readBack(uri: String): ReadBack? {
         val base = gateway.row(uri) ?: return null
         val bytes = runCatching { gateway.read(uri).use { it.readBytes() } }.getOrNull()
-            ?: return ReadBack(base, -1, null)
-        return ReadBack(base, bytes.size.toLong(), Hashing.sha256(bytes))
+        return ReadBack(base, bytes)
     }
 
     /**
@@ -265,6 +288,7 @@ class MediaExport(
         val owner = row.ownerPackage ?: return false
         if (owner != appPackage) return false
         if (record.uri != null && row.uri == record.uri) return true
+        if (row.displayName == record.requestedName) return true
         return tokenInName(row.displayName, record.opId)
     }
 

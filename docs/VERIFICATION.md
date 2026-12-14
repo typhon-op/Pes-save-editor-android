@@ -3,6 +3,40 @@
 Everything below was produced by running the commands on this tree. Nothing here is a claim
 about behaviour that was not observed.
 
+## 2026-12-14 — export writes a real ZIP (third run)
+
+Environment: OpenJDK 17 (Temurin, `/tmp/jdk`), Android SDK 34 (`/tmp/sdk`), Gradle 8.7 wrapper,
+Linux container. No device and no emulator.
+
+```
+export JAVA_HOME=/tmp/jdk
+export ANDROID_HOME=/tmp/sdk
+./gradlew --no-daemon :app:testDebugUnitTest
+
+BUILD SUCCESSFUL in 50s
+```
+
+| Suite | Tests | Failures | Skipped |
+| --- | --- | --- | --- |
+| **ExportArchiveTest** (new) | **12** | **0** | **0** |
+| **MediaExportTest** (was 16) | **19** | **0** | **0** |
+| Every other suite | 197 | 0 | 36 |
+| **Total** | **228** | **0** | **36** |
+
+What the new tests prove: an archive save keeps its own entries and is delivered byte for byte;
+a bare package is wrapped in one ZIP entry with its exact bytes; the file name and folder are
+`PES2017_ML_Export.zip` / `Download/PES2017` and `PES2018_ML_Export.zip` / `Download/PES2018`;
+the size and SHA-256 come from the delivered bytes; a ZIP with a missing entry, changed content,
+no ZIP header, no bytes or only empty entries is refused; a stored file that fails the ZIP check
+is removed and reported as a failed stage; the bytes handed to the check are the bytes read back
+from the provider; an interrupted export is found again by its exact name and published once it
+verifies.
+
+What was **not** observed: the app running on a device or emulator, the MediaStore write into a
+real `Download/` folder, the share sheet, the Open action, and the console loading an exported
+ZIP. The 36 skipped tests still need the private user saves, so no real PES 2017 or PES 2018
+save was exported and re-imported in this run.
+
 ## 2026-12-13 — Become a Legend focus points (second run)
 
 Environment: OpenJDK 17.0.21.1 (Temurin, `/tmp/jdk`), Android SDK 34 (`/tmp/sdk`), Gradle 8.7
