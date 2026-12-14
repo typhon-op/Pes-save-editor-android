@@ -17,7 +17,7 @@ data class MediaRow(
 
 /** Thin seam over MediaStore so the export and recovery rules can be tested on the JVM. */
 interface MediaGateway {
-    fun insertPending(displayName: String, mimeType: String, size: Long): String?
+    fun insertPending(displayName: String, mimeType: String, size: Long, folder: String): String?
     fun write(uri: String): OutputStream
     fun read(uri: String): InputStream
     fun row(uri: String): MediaRow?
@@ -63,7 +63,12 @@ class MediaExport(
     private val newId: () -> String = { OperationIds.next() }
 ) {
 
-    fun export(bytes: ByteArray, baseName: String, extension: String): ExportResult {
+    fun export(
+        bytes: ByteArray,
+        baseName: String,
+        extension: String,
+        folder: String = FOLDER
+    ): ExportResult {
         val opId = newId()
         val name = "$baseName-${opId}.$extension"
         val hash = Hashing.sha256(bytes)
@@ -79,7 +84,7 @@ class MediaExport(
         journal.save(record)
 
         val uri = try {
-            gateway.insertPending(name, MIME, bytes.size.toLong())
+            gateway.insertPending(name, MIME, bytes.size.toLong(), folder)
         } catch (e: Exception) {
             null
         }
@@ -99,28 +104,33 @@ class MediaExport(
             return abandon(record, "The export could not be written. Nothing was published.")
         }
 
-        val row = readRow(uri)
-        if (!matches(record, row)) {
-            return abandon(record, "The exported file did not read back. Nothing was published.")
+        // Read the file back and compare the bytes written with the bytes stored. The
+        // provider's SIZE column is not used as the only evidence: Android leaves it at 0 while
+        // a row is still pending, and comparing that to the written size failed every export.
+        val why = describeMismatch(record, readBack(uri))
+        if (why != null) {
+            return abandon(record, "Export stage 'read back' failed: $why Nothing was published.")
         }
         record = record.copy(state = ExportState.VERIFIED)
         journal.save(record)
 
         if (!gateway.setPending(uri, false)) {
-            return abandon(record, "The file could not be published. Nothing is visible in Downloads.")
+            return abandon(record, "Export stage 'publish' failed: the file stays hidden. Nothing is visible in Downloads.")
         }
 
-        val visible = readRow(uri)
-        if (visible == null || visible.pending || !matches(record, visible)) {
+        val visible = readBack(uri)
+        val visibleWhy = describeMismatch(record, visible)
+        if (visible == null || visible.row.pending || visibleWhy != null) {
             // Published but unverified: never claim success, never delete a visible file.
             journal.save(record.copy(state = ExportState.FAILED))
             return ExportResult.Failed(
-                "The file was published but could not be verified. Check Downloads before you use it."
+                "Export stage 'verify after publishing' failed: $visibleWhy " +
+                "The file is in Downloads; check it before you use it."
             )
         }
         journal.save(record.copy(state = ExportState.PUBLISHED))
         journal.clear()
-        return ExportResult.Published(uri, visible.displayName ?: name, recovered = false)
+        return ExportResult.Published(uri, visible.row.displayName ?: name, recovered = false)
     }
 
     /** Resolves an unfinished export after a process death. */
@@ -165,7 +175,8 @@ class MediaExport(
             )
         }
 
-        val good = matches(record, row)
+        val why = describeMismatch(record, readBack(row.uri))
+        val good = why == null
         if (row.pending) {
             if (!good) {
                 return if (gateway.delete(row.uri)) {
@@ -182,23 +193,28 @@ class MediaExport(
                     "An unfinished export could not be published. It stays hidden. Try again."
                 )
             }
-            val visible = readRow(row.uri)
-            if (visible == null || visible.pending || !matches(record, visible)) {
+            val visible = readBack(row.uri)
+            val again = describeMismatch(record, visible)
+            if (visible == null || visible.row.pending || again != null) {
                 journal.save(record.copy(state = ExportState.VERIFIED))
                 return ExportResult.Failed(
-                    "The file was published but could not be verified. Check Downloads."
+                    "Export stage 'verify after publishing' failed: $again Check Downloads."
                 )
             }
             journal.save(record.copy(state = ExportState.PUBLISHED))
             journal.clear()
-            return ExportResult.Published(row.uri, visible.displayName ?: record.requestedName, recovered = true)
+            return ExportResult.Published(
+                row.uri,
+                visible.row.displayName ?: record.requestedName,
+                recovered = true
+            )
         }
 
         // Already visible: never delete, only report.
         if (!good) {
             journal.save(record.copy(state = ExportState.FAILED))
             return ExportResult.Failed(
-                "A finished export has a different hash now. It was left in Downloads and not changed."
+                "A finished export has a different hash now ($why). It was left in Downloads and not changed."
             )
         }
         journal.save(record.copy(state = ExportState.PUBLISHED))
@@ -206,15 +222,39 @@ class MediaExport(
         return ExportResult.Published(row.uri, row.displayName ?: record.requestedName, recovered = true)
     }
 
-    private fun readRow(uri: String): MediaRow? {
+    /** What the provider returns for one URI, read as bytes rather than trusted as metadata. */
+    private class ReadBack(val row: MediaRow, val length: Long, val sha256: String?)
+
+    private fun readBack(uri: String): ReadBack? {
         val base = gateway.row(uri) ?: return null
-        if (base.size < 0) return base.copy(sha256 = null)
-        val hash = runCatching { gateway.read(uri).use { Hashing.sha256(it) } }.getOrNull()
-        return base.copy(sha256 = hash)
+        val bytes = runCatching { gateway.read(uri).use { it.readBytes() } }.getOrNull()
+            ?: return ReadBack(base, -1, null)
+        return ReadBack(base, bytes.size.toLong(), Hashing.sha256(bytes))
     }
 
-    private fun matches(record: ExportRecord, row: MediaRow?): Boolean =
-        row != null && row.size == record.expectedSize && row.sha256 == record.expectedSha256
+    /**
+     * Why the read-back file is not the file that was written, or null when it is.
+     *
+     * The length and the SHA-256 of the bytes actually stored decide. A provider-reported size
+     * of 0 is ignored: Android reports 0 for a pending row until it is published, which is not
+     * evidence that the write failed.
+     */
+    private fun describeMismatch(record: ExportRecord, back: ReadBack?): String? {
+        if (back == null) return "the Downloads row could not be queried."
+        if (back.sha256 == null || back.length < 0) {
+            return "the file could not be read back."
+        }
+        if (back.length != record.expectedSize) {
+            return "the file holds ${back.length} byte(s), but ${record.expectedSize} were written."
+        }
+        if (back.sha256 != record.expectedSha256) {
+            return "the file returns SHA-256 ${back.sha256}, but ${record.expectedSha256} was written."
+        }
+        if (back.row.size > 0 && back.row.size != record.expectedSize) {
+            return "the provider reports ${back.row.size} byte(s), but ${record.expectedSize} were written."
+        }
+        return null
+    }
 
     /**
      * Ownership needs the provider's owner column. A missing or null owner is untrustworthy,

@@ -20,8 +20,8 @@ Scope: PES 2018 Xbox 360 Europe Master League budgets, Android 10+.
 | Group | Files |
 | --- | --- |
 | root | `MainActivity` |
-| `ui/` | `BudgetApp`, `BudgetState`, `Components`, `Theme`, `ThemeStore`, `UpdateChecker` |
-| `save/` | `MlBudget`, `BackupImport`, `NativeFormat`, `NativeWorkspace`, `SaveStore`, `SaveEngine`, `SnapshotStore`, `SessionStore`, `SessionCoordinator`, `FileSync`, `StoragePlan`, `Career*` (legacy, not used by the screen) |
+| `ui/` | `BudgetApp`, `BudgetState`, `EditorLayout`, `Components`, `Theme`, `ThemeStore`, `UpdateChecker` |
+| `save/` | `MlBudget`, `BackupImport`, `ExportCheck`, `NativeFormat`, `NativeWorkspace`, `SaveStore`, `SaveEngine`, `SnapshotStore`, `SessionStore`, `SessionCoordinator`, `FileSync`, `StoragePlan`, `Career*` (legacy, not used by the screen) |
 | `export/` | `MediaExport`, `MediaStoreGateway`, `ExportJournal` |
 | `core/`, `pes/`, `crypto/`, `stfs/` | hashing, legacy table readers, crypto and container code |
 
@@ -29,7 +29,8 @@ Scope: PES 2018 Xbox 360 Europe Master League budgets, Android 10+.
 
 Current suites: `ArchiveVerifyTest`, `BudgetRoundTripTest`, `CareerEditingTest`,
 `CareerFixtureTest`, `CareerFollowersTest`, `CareerSeparationTest`, `ExportJournalDurabilityTest`,
-`FixtureStructureTest`, `MediaExportTest`, `MlBudgetTest`, `NativeImportTest`, `PesLayoutTest`,
+`EditorLayoutTest`, `ExportFlowTest`, `FixtureStructureTest`, `MediaExportTest`, `MlBudgetTest`,
+`NativeImportTest`, `PesLayoutTest`,
 `RealBackupFixtureTest`, `RealSaveEditorTest`, `SavePipelineTest`, `SessionCoordinatorTest`,
 `SessionRoundTripTest`, `SessionTransactionTest`, `StorageAndSnapshotTest`, `UpdateCheckerTest`,
 `UserSavesTest`.
@@ -42,7 +43,7 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew --no-daemon :app:testDebugUnitTest
 ```
 
-149 tests run, 36 skip because the private saves are absent.
+204 tests run, 36 skip because the private saves are absent.
 
 ## Private inputs — not in Git
 

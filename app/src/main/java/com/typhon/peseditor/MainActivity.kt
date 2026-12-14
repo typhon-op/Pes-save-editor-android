@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
                 BudgetState(
                     store = store,
                     scope = scope,
-                    themeStore = themeStore,
+                    themeStorage = themeStore,
                     snapshots = snapshots,
                     sessions = sessions,
                     exporter = exporter,

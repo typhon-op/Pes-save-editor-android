@@ -16,11 +16,11 @@ class MediaStoreGateway(private val context: Context) : MediaGateway {
     private val collection: Uri =
         MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
 
-    override fun insertPending(displayName: String, mimeType: String, size: Long): String? {
+    override fun insertPending(displayName: String, mimeType: String, size: Long, folder: String): String? {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, mimeType)
-            put(MediaStore.Downloads.RELATIVE_PATH, MediaExport.FOLDER)
+            put(MediaStore.Downloads.RELATIVE_PATH, folder)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         return resolver.insert(collection, values)?.toString()

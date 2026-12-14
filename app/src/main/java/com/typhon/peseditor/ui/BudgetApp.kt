@@ -80,31 +80,30 @@ fun TyphonRoot(
                     )
                     Spacer(Modifier.height(10.dp))
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                        val showBudgets = state.mlLoaded
+                        // The Master League cards are part of the screen for both games, before
+                        // and after a save is loaded. Their values stay empty until a real save
+                        // was read, and every input and action stays disabled until then.
+                        val layout = state.layout
                         if (portrait) {
-                            if (showBudgets) {
-                                TransferCard(state, Modifier.fillMaxWidth())
-                                Spacer(Modifier.height(10.dp))
-                                if (state.salarySupported) {
-                                    SalaryCard(state, Modifier.fillMaxWidth())
-                                } else {
-                                    SalaryNoticeCard(state, Modifier.fillMaxWidth())
-                                }
-                                Spacer(Modifier.height(10.dp))
+                            TransferCard(state, Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                            if (layout.showSalary) {
+                                SalaryCard(state, Modifier.fillMaxWidth())
+                            } else {
+                                SalaryNoticeCard(state, Modifier.fillMaxWidth())
                             }
+                            Spacer(Modifier.height(10.dp))
                             FocusCard(state, Modifier.fillMaxWidth())
                         } else {
-                            if (showBudgets) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    TransferCard(state, Modifier.weight(1f))
-                                    if (state.salarySupported) {
-                                        SalaryCard(state, Modifier.weight(1f))
-                                    } else {
-                                        SalaryNoticeCard(state, Modifier.weight(1f))
-                                    }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                TransferCard(state, Modifier.weight(1f))
+                                if (layout.showSalary) {
+                                    SalaryCard(state, Modifier.weight(1f))
+                                } else {
+                                    SalaryNoticeCard(state, Modifier.weight(1f))
                                 }
-                                Spacer(Modifier.height(10.dp))
                             }
+                            Spacer(Modifier.height(10.dp))
                             FocusCard(state, Modifier.fillMaxWidth())
                         }
                     }
@@ -331,12 +330,30 @@ private fun Toolbar(
 
 // -------------------------------------------------------------------------- cards
 
+/**
+ * The line both Master League cards show before a save is loaded. It states that nothing is
+ * decoded yet, so an empty card is never mistaken for a loaded save with zero budgets.
+ */
+@Composable
+private fun LoadHint(state: BudgetState) {
+    val pal = LocalPalette.current
+    val hint = state.layout.valuesHint
+    if (hint.isEmpty()) return
+    Spacer(Modifier.height(6.dp))
+    Text(
+        hint,
+        style = MaterialTheme.typography.labelSmall,
+        color = pal.textFaint
+    )
+}
+
 @Composable
 private fun TransferCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     val current = state.original
-    GlassPanel(modifier, accent = pal.accent, glow = state.canSave) {
+            GlassPanel(modifier, accent = pal.accent, glow = state.canSave) {
         SectionHeader("Transfer budget", "Stored directly in the save", pal.accent)
+        LoadHint(state)
         Spacer(Modifier.height(10.dp))
         ValueStates(
             caption = null,
@@ -366,8 +383,9 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
 private fun SalaryCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     val current = state.original
-    GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
+            GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
         SectionHeader("Salary budget", "Calculated from the salary cap", pal.accentAlt)
+        LoadHint(state)
         Spacer(Modifier.height(8.dp))
         Text(
             "The game shows the salary cap minus the squad's wages. Enter the value the game " +

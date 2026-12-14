@@ -11,6 +11,8 @@ import com.typhon.peseditor.export.MediaExport
 import com.typhon.peseditor.save.BalFocus
 import com.typhon.peseditor.save.BalSession
 import com.typhon.peseditor.save.BudgetFormat
+import com.typhon.peseditor.save.ExportCheck
+import com.typhon.peseditor.save.ExportExpectation
 import com.typhon.peseditor.save.FocusFormat
 import com.typhon.peseditor.save.PesGame
 import com.typhon.peseditor.save.ImportOutcome
@@ -48,7 +50,7 @@ import java.io.File
 class BudgetState(
     private val store: SaveStore,
     private val scope: CoroutineScope,
-    private val themeStore: ThemeStore,
+    private val themeStorage: ThemeStorage,
     private val snapshots: SnapshotStore? = null,
     private val sessions: SessionStore? = null,
     private val exporter: MediaExport? = null,
@@ -57,11 +59,14 @@ class BudgetState(
     /** Serializes import, save, revert, restore and export. */
     private val coordinator = SessionCoordinator(sessions)
 
-    var theme by mutableStateOf(themeStore.load())
-
     /** The game the editor is set to. Every offset and trust rule depends on it. */
     var game by mutableStateOf(PesGame.PES2018)
         private set
+
+    /** Each game has its own stored theme; PES 2017 opens in Midnight Blue, PES 2018 in Royal Purple. */
+    private val themes = GameThemeBook(themeStorage)
+
+    var theme by mutableStateOf(themes.themeFor(game))
 
     private val budget: BudgetFormat get() = MlBudget.forGame(game)
     private val focusFormat: FocusFormat get() = BalFocus.forGame(game)
@@ -203,9 +208,24 @@ class BudgetState(
     }
 
     val canSave: Boolean
-        get() = isLoaded && busy == null && (budgetChangesPending() || focusChangesPending())
+        get() = layout.canSave
 
-    val canExport: Boolean get() = isLoaded && modified && busy == null
+    val canExport: Boolean get() = layout.canExport
+
+    /** What the screen shows: the Master League cards exist before a save is loaded. */
+    val layout: EditorLayout
+        get() = EditorLayout.of(
+            game = game,
+            salarySupported = salarySupported,
+            isLoaded = isLoaded,
+            budgetsReadable = budgetsReadable,
+            focusReadable = focusReadable,
+            modified = modified,
+            hasUnsaved = hasUnsaved,
+            busy = busy != null,
+            budgetChangesPending = budgetChangesPending(),
+            focusChangesPending = focusChangesPending()
+        )
 
     /** Puts the focus draft back to the last applied value, or to the imported value. */
     fun undoFocusDraft() {
@@ -221,6 +241,8 @@ class BudgetState(
     fun switchGame(next: PesGame) {
         if (next == game || busy != null) return
         game = next
+        // The selected game's own default (or its own earlier choice) shows immediately.
+        theme = themes.themeFor(next)
         backup = null
         pkg = null
         balPkg = null
@@ -248,7 +270,8 @@ class BudgetState(
     fun selectTheme(next: AppTheme) {
         if (theme.id == next.id) return
         theme = next
-        themeStore.save(next)
+        // Stored for this game only: the other game keeps its default or its own choice.
+        themes.choose(game, next)
     }
 
     fun importFromUri(uri: Uri, name: String?) {
@@ -597,9 +620,11 @@ class BudgetState(
             lastError = "Press SAVE CHANGES before you export."
             return
         }
-        val fallback = if (current == null) "PES2018-BAL" else "PES2018-ML"
+        val gameName = game.label.replace(" ", "")
+        val fallback = if (current == null) "$gameName-BAL" else "$gameName-ML"
         val base = (sourceName ?: fallback).substringBeforeLast('.').ifBlank { fallback }
         val extension = if (backup?.archive == true) "zip" else "bin"
+        val folder = "Download/$gameName"
         val ticket = coordinator.ticket("export")
         scope.launch {
             busy = "Rebuilding save"
@@ -633,7 +658,7 @@ class BudgetState(
                         return@execute
                     }
                     val result = withContext(Dispatchers.IO) {
-                        runner.export(expected, "$base-TYPHON", extension)
+                        runner.export(expected, "$base-TYPHON", extension, folder)
                     }
                     when (result) {
                         is ExportResult.Published -> {
@@ -695,8 +720,12 @@ class BudgetState(
                                 banner = "The interrupted session holds neither save any more."
                                 return@execute
                             }
-                            // The stored session names its own game, so the offsets follow it.
-                            (master ?: legend)?.save?.header?.pesGame?.let { game = it }
+                            // The stored session names its own game, so the offsets follow it,
+                            // and so does the game's own theme.
+                            (master ?: legend)?.save?.header?.pesGame?.let { restored ->
+                                game = restored
+                                theme = themes.themeFor(restored)
+                            }
                             backup = outcome.backup
                             pkg = master
                             val focus = legend?.let { focusFormat.read(it.bytes) }
@@ -759,66 +788,63 @@ class BudgetState(
         }
     }
 
-    /** Re-imports the export and checks every written value and every other byte. */
+    /**
+     * Re-imports the export and checks every written value and every other byte.
+     *
+     * This is the gate in front of publication: the archive is compared entry by entry, then the
+     * produced file is re-imported and checked by [ExportCheck] for its game, save type, package,
+     * payload size, edited values and untouched bytes. Every failure names its stage.
+     */
     private fun verify(bytes: ByteArray, replacements: Map<String, ByteArray>): String? {
         val current = pkg
         val legend = balPkg
-        if (current == null && legend == null) return "No save loaded"
-        backup?.verifyArchive(bytes, replacements)?.let { return it }
-        val outcome = try {
-            SaveImporter.import(bytes, "export.zip")
-        } catch (e: Exception) {
-            return "The export could not be re-imported: ${e.message}"
+        if (current == null && legend == null) {
+            return "Export stage 'verify' failed: no save is loaded. Nothing was published."
         }
-        if (outcome !is ImportOutcome.Native) return "The export is not a native backup any more"
+        backup?.verifyArchive(bytes, replacements)?.let {
+            return "Export stage 'archive' failed: $it Nothing was published."
+        }
 
+        val expectations = ArrayList<ExportExpectation>(2)
         if (current != null && (original != null || working != null)) {
-            val expected = applied ?: original ?: return "No applied budget values"
-            val again = outcome.backup.packageFor(current.dataPath)
-                ?: return "The export lost ${current.dataPath}"
-            val values = budget.read(again.bytes)
-                ?: return "The exported budget block was not recognised"
-            if (values.transfer != expected.transfer) {
-                return "The exported transfer budget does not read back as written"
-            }
-            if (values.salaryCap != expected.salaryCap) {
-                return "The exported salary word does not read back as written"
-            }
+            val expected = applied ?: original
+                ?: return "Export stage 'verify' failed: no budget value was tracked. " +
+                    "Nothing was published."
             val allowed = buildList {
                 add(budget.transferOffset until budget.transferOffset + 4)
                 budget.salaryOffset?.let { add(it until it + 4) }
             }
-            val base = current.bytes
-            if (base.size != again.bytes.size) {
-                return "The export changed the save size (${base.size} -> ${again.bytes.size}); it was refused."
-            }
-            var outside = 0
-            for (i in base.indices) {
-                if (base[i] != again.bytes[i] && allowed.none { i in it }) outside++
-            }
-            if (outside > 0) return "$outside byte(s) changed outside the two budget words"
+            expectations.add(
+                ExportExpectation(
+                    game = game,
+                    saveType = current.saveType,
+                    dataPath = current.dataPath,
+                    original = current.bytes,
+                    allowed = allowed,
+                    budget = budget,
+                    expectedBudget = expected
+                )
+            )
         }
 
         if (legend != null && (balOriginal != null || balWorking != null)) {
-            val expected = balApplied ?: balOriginal ?: return "No applied focus points"
-            val again = outcome.backup.packageFor(legend.dataPath)
-                ?: return "The export lost ${legend.dataPath}"
-            val values = focusFormat.read(again.bytes)
-                ?: return "The exported focus points block was not recognised"
-            if (values.focusPoints != expected) {
-                return "The exported focus points do not read back as written"
-            }
-            val base = legend.bytes
-            if (base.size != again.bytes.size) {
-                return "The export changed the Become a Legend size (${base.size} -> ${again.bytes.size}); it was refused."
-            }
-            var outside = 0
-            for (i in base.indices) {
-                if (base[i] != again.bytes[i] && i != focusFormat.focusOffset) outside++
-            }
-            if (outside > 0) return "$outside byte(s) changed outside the focus points byte"
+            val expected = balApplied ?: balOriginal
+                ?: return "Export stage 'verify' failed: no focus points value was tracked. " +
+                    "Nothing was published."
+            expectations.add(
+                ExportExpectation(
+                    game = game,
+                    saveType = legend.saveType,
+                    dataPath = legend.dataPath,
+                    original = legend.bytes,
+                    allowed = listOf(focusFormat.focusOffset until focusFormat.focusOffset + 1),
+                    focus = focusFormat,
+                    expectedFocus = expected
+                )
+            )
         }
-        return null
+
+        return ExportCheck.verify(bytes, expectations)
     }
 
     /** Puts the save back to the values it was imported with. */

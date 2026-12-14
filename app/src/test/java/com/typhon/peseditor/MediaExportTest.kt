@@ -37,10 +37,21 @@ class MediaExportTest {
         var reportedSize: Long? = null
         var defaultOwner: String? = "com.typhon.peseditor"
         var failRow = false
+        /** Android reports SIZE 0 for a row that is still pending; this fake can do the same. */
+        var hideSizeWhilePending = false
+        /** Write this many bytes instead of all of them, to model a truncated write. */
+        var truncateTo: Int = -1
+        var lastFolder: String? = null
 
-        override fun insertPending(displayName: String, mimeType: String, size: Long): String? {
+        override fun insertPending(
+            displayName: String,
+            mimeType: String,
+            size: Long,
+            folder: String
+        ): String? {
             val uri = "content://media/downloads/${next++}"
             rows[uri] = Entry(displayName, null, true, ByteArray(0), uri)
+            lastFolder = folder
             return uri
         }
 
@@ -49,7 +60,8 @@ class MediaExportTest {
             val entry = rows.getValue(uri)
             return object : ByteArrayOutputStream() {
                 override fun close() {
-                    entry.data = toByteArray()
+                    val all = toByteArray()
+                    entry.data = if (truncateTo in 0 until all.size) all.copyOf(truncateTo) else all
                     super.close()
                 }
             }
@@ -82,7 +94,11 @@ class MediaExportTest {
             ownerPackage = e.owner ?: defaultOwner,
             displayName = e.name,
             pending = e.pending,
-            size = reportedSize ?: e.data.size.toLong(),
+            size = reportedSize ?: if (hideSizeWhilePending && e.pending) {
+                0L
+            } else {
+                e.data.size.toLong()
+            },
             sha256 = if (reportedSize != null) null else Hashing.sha256(e.data)
         )
     }
@@ -131,7 +147,12 @@ class MediaExportTest {
     private fun pendingComplete(token: String, bytes: ByteArray): Pair<FakeGateway, ExportJournal> {
         val gateway = FakeGateway()
         val journal = journal()
-        val uri = gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, bytes.size.toLong())!!
+        val uri = gateway.insertPending(
+            "PES2018_ML-TYPHON-$token.zip",
+            MediaExport.MIME,
+            bytes.size.toLong(),
+            MediaExport.FOLDER
+        )!!
         gateway.rows.getValue(uri).data = bytes
         journal.save(
             ExportRecord(
@@ -173,7 +194,12 @@ class MediaExportTest {
         val token = "2222222222222222"
         val bytes = ByteArray(64) { 3 }
         val gateway = FakeGateway()
-        gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, bytes.size.toLong())
+        gateway.insertPending(
+            "PES2018_ML-TYPHON-$token.zip",
+            MediaExport.MIME,
+            bytes.size.toLong(),
+            MediaExport.FOLDER
+        )
         gateway.rows.values.first().data = bytes
         val journal = journal()
         journal.save(
@@ -188,7 +214,12 @@ class MediaExportTest {
         val token = "3333333333333333"
         val bytes = ByteArray(20) { 5 }
         val gateway = FakeGateway()
-        val uri = gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, bytes.size.toLong())!!
+        val uri = gateway.insertPending(
+            "PES2018_ML-TYPHON-$token.zip",
+            MediaExport.MIME,
+            bytes.size.toLong(),
+            MediaExport.FOLDER
+        )!!
         gateway.rows.getValue(uri).apply { pending = false; data = bytes }
         val journal = journal()
         journal.save(
@@ -204,7 +235,12 @@ class MediaExportTest {
         val token = "4444444444444444"
         val bytes = ByteArray(30) { 1 }
         val gateway = FakeGateway()
-        val uri = gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, bytes.size.toLong())!!
+        val uri = gateway.insertPending(
+            "PES2018_ML-TYPHON-$token.zip",
+            MediaExport.MIME,
+            bytes.size.toLong(),
+            MediaExport.FOLDER
+        )!!
         gateway.rows.getValue(uri).apply { pending = false; data = bytes }
         val journal = journal()
         journal.save(
@@ -219,8 +255,8 @@ class MediaExportTest {
     fun `two token matches are refused and nothing is deleted`() {
         val token = "5555555555555555"
         val gateway = FakeGateway()
-        gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, 1)
-        gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, 1)
+        gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, 1, MediaExport.FOLDER)
+        gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, 1, MediaExport.FOLDER)
         val journal = journal()
         journal.save(
             ExportRecord(token, "PES2018_ML-TYPHON-$token.zip", null, "0".repeat(64), 1, ExportState.WRITING, 1)
@@ -234,7 +270,12 @@ class MediaExportTest {
     fun `foreign owner is refused`() {
         val token = "6666666666666666"
         val gateway = FakeGateway()
-        val uri = gateway.insertPending("PES2018_ML-TYPHON-$token.zip", MediaExport.MIME, 3)!!
+        val uri = gateway.insertPending(
+            "PES2018_ML-TYPHON-$token.zip",
+            MediaExport.MIME,
+            3,
+            MediaExport.FOLDER
+        )!!
         gateway.rows.getValue(uri).apply { owner = "com.other.app"; data = byteArrayOf(1, 2, 3) }
         val journal = journal()
         journal.save(ExportRecord(token, "x", uri, Hashing.sha256(byteArrayOf(1, 2, 3)), 3, ExportState.WRITING, 1))
@@ -281,7 +322,8 @@ class MediaExportTest {
         val uri = gateway.insertPending(
             "PES2018_ML-TYPHON-$token-copy.zip",
             MediaExport.MIME,
-            bytes.size.toLong()
+            bytes.size.toLong(),
+            MediaExport.FOLDER
         )!!
         gateway.rows.getValue(uri).data = bytes
         val journal = journal()
@@ -323,5 +365,47 @@ class MediaExportTest {
         assertTrue("result was $result", result is ExportResult.Refused)
         assertTrue(gateway.rows.isNotEmpty())
         assertNotNull(journal.load())
+    }
+
+    @Test
+    fun `a pending row that reports size 0 still exports`() {
+        // Android does not publish SIZE for a row that is still pending. The old check compared
+        // that 0 with the written size, so every export failed before it was published.
+        val gateway = FakeGateway().apply { hideSizeWhilePending = true }
+        val journal = journal()
+        val bytes = ByteArray(4096) { (it % 251).toByte() }
+
+        val result = export(gateway, journal, bytes)
+
+        assertTrue("result was $result", result is ExportResult.Published)
+        val row = gateway.rows.values.single()
+        assertFalse(row.pending)
+        assertTrue(bytes.contentEquals(row.data))
+        assertNull(journal.load())
+    }
+
+    @Test
+    fun `a truncated write fails at the read back stage and is removed`() {
+        val gateway = FakeGateway().apply { truncateTo = 2 }
+        val journal = journal()
+
+        val result = export(gateway, journal, ByteArray(300) { it.toByte() })
+
+        assertTrue("result was $result", result is ExportResult.Failed)
+        val message = (result as ExportResult.Failed).message
+        assertTrue(message, message.contains("read back"))
+        assertTrue(message, message.contains("2 byte"))
+        assertTrue("the incomplete row must be removed", gateway.rows.isEmpty())
+        assertNull(journal.load())
+    }
+
+    @Test
+    fun `the export uses the folder the caller asked for`() {
+        val gateway = FakeGateway()
+        val result = MediaExport(gateway, journal(), app, newId = { "abcdef0123456789" })
+            .export(byteArrayOf(1, 2, 3), "PES2017_ML-TYPHON", "zip", "Download/PES2017")
+
+        assertTrue("result was $result", result is ExportResult.Published)
+        assertEquals("Download/PES2017", gateway.lastFolder)
     }
 }
