@@ -114,27 +114,48 @@ editor does.
 
 ```
 0x867968  u32 BE  transfer budget / 100
+0x867980  u32 BE  salary cap / 100
 ```
 
-Measured on the two supplied saves of one career (S1, S2): 586,948 and 624,853, which are
-58,694,800 and 62,485,300, the Transfer Budget shown in the two screenshots. The sale of DANI
-ROMERA added 3,790,500 to both. The word is trusted only when the two words before it and the
-five words after it are zero, which holds in both saves.
+Measured on the two supplied saves of one career (S1, S2): the transfer word holds 586,948 and
+624,853, which are 58,694,800 and 62,485,300, the Transfer Budget shown in the two screenshots.
+The sale of DANI ROMERA added 3,790,500 to it. The cap word holds 1,177,256 (117,725,600) in
+both saves, which is the salary allowance behind the shown Salary Budget.
 
-The salary cap of this game was **not** located. The displayed Salary Budget is not stored as a
-word: 10,788,800 and 11,507,300 appear nowhere in either file at any of the scalings tried, and
-no word changed by the 718,500 difference. The only unchanged club-level words near the transfer
-budget are 1,177,256, 1,350,001, 835,330, 171,520 and 692, and none of them can be shown to be
-the cap without the squad's wage total, which the save does not store as one number.
+The block is trusted only when the two words before the transfer word and the five words between
+the two money words (`0x86796C` – `0x86797C`) are zero, and the cap is inside 0 – 999,999,900.
+All five real saves pass: L1, L2, L3 of one career and S1, S2 of another.
 
-To settle it, one of these is needed:
+### How the cap was proven
 
-- two PES 2017 saves of one career with the same squad, where the board changes the salary cap
-  (the Salary Budget changes while no player joins or leaves); or
-- a PES 2017 save plus the in-game club information screen that shows the salary cap itself; or
-- two saves where the only difference is one signed player whose annual salary is known.
+The third save of the second career (L3) comes straight from L2: `L3/saves/ML00000000.bak` is
+byte-identical to L2's live `data.bin`. The board gave a special bonus, and the game reported
+Transfer Budget +71,300 and Salary Budget +168,600 while no player joined or left. In the whole
+11.6 MB payload exactly one word moved by 713 units (0x867968, the transfer word) and exactly one
+word moved by 1,686 units (0x867980). The two amounts are those bonuses divided by 100.
 
-Until then the editor writes only the transfer budget for PES 2017.
+| Save | Cap word × 100 | Salary Budget shown | Implied wage bill |
+| --- | --- | --- | --- |
+| L1 | 7,076,000 | 461,000 | 6,615,000 |
+| L2 | 7,076,000 | 329,000 | 6,747,000 |
+| L3 | 7,244,600 | 497,600 | 6,747,000 |
+| S1 | 117,725,600 | 10,788,800 | 106,936,800 |
+| S2 | 117,725,600 | 11,369,300 | 106,356,300 |
+
+In L3 the implied wage bill is exactly the "Annual Salary" line of the game's club account
+screen. The wage bill moves with the squad and is never stored: signing UZALHIN in L2 lowered the
+shown budget by his salary of 132,000 and changed only his contract record (`0x963BB0`, u32 BE,
+salary ÷ 100, at contract record +0x2C). No word anywhere moved by 132,000 or by 1,320.
+
+So PES 2017 uses the same arithmetic as PES 2018:
+
+```
+wages  = cap - salary the game shows now
+newCap = wages + new salary you want
+```
+
+The editor writes `0x867980` only, and never writes the transfer word in the same step unless
+that value changed too.
 
 ## PES 2017 Become a Legend focus points
 

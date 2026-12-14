@@ -24,7 +24,9 @@ import org.junit.Test
  *
  * The screenshots that came with the archives show S1 = 58,694,800 transfer / 10,788,800
  * salary, and S2 = 62,485,300 transfer / 11,507,300 salary. The transfer word matches both
- * exactly. The salary budget is not a stored word, so no salary offset is claimed here.
+ * exactly. The salary cap is the word at `0x867980` (117,725,600 in both saves); the game shows
+ * it minus the squad's wages, which it computes and never stores. The cap was proven on a third
+ * save of one career, where a board bonus of 168,600 moved that word and no other by 1,686 units.
  *
  * These tests prove the JVM behaviour of the parser and writer. The game was not used to load
  * an edited 2017 save.
@@ -88,17 +90,20 @@ class Pes2017Test {
         assertEquals(0x867968, MlBudget.PES2017.transferOffset)
         assertEquals(586_948L, MlBudget.u32(s1.bytes, 0x867968))
         assertEquals(624_853L, MlBudget.u32(s2.bytes, 0x867968))
-        // No salary cap is claimed for this game.
-        assertFalse(MlBudget.PES2017.salarySupported)
-        assertNull(MlBudget.PES2017.salaryOffset)
-        assertEquals(0L, one.salaryCap)
+        // The cap is stored too; the game shows the cap minus the squad's wages.
+        assertTrue(MlBudget.PES2017.salarySupported)
+        assertEquals(0x867980, MlBudget.PES2017.salaryOffset)
+        assertEquals(117_725_600L, one.salaryCap)
+        assertEquals(117_725_600L, two.salaryCap)
+        assertEquals(1_177_256L, MlBudget.u32(s1.bytes, 0x867980))
     }
 
     @Test
     fun `a transfer edit writes that word only and reads back`() {
         val pkg = ml(open("ml-s1.zip"))
+        val cap = MlBudget.PES2017.read(pkg.bytes)!!.salaryCap
         val edited = pkg.bytes.copyOf()
-        assertTrue(MlBudget.PES2017.write(edited, 60_000_000L, 0L))
+        assertTrue(MlBudget.PES2017.write(edited, 60_000_000L, cap))
         // Only the four bytes of the transfer word may change (here three of them).
         val changed = changedOffsets(pkg.bytes, edited)
         assertTrue(changed.isNotEmpty())
@@ -114,19 +119,23 @@ class Pes2017Test {
     fun `a transfer above the accepted maximum is refused`() {
         val pkg = ml(open("ml-s1.zip"))
         val payload = pkg.bytes.copyOf()
-        assertFalse(MlBudget.PES2017.write(payload, MlBudget.MAX + 100L, 0L))
-        assertFalse(MlBudget.PES2017.write(payload, -1L, 0L))
-        // A salary value is not accepted for a game without a verified cap word.
-        assertFalse(MlBudget.PES2017.write(payload, 1_000_000L, 5_000_000L))
+        val cap = MlBudget.PES2017.read(payload)!!.salaryCap
+        assertFalse(MlBudget.PES2017.write(payload, MlBudget.MAX + 100L, cap))
+        assertFalse(MlBudget.PES2017.write(payload, -1L, cap))
+        // The cap word is checked the same way.
+        assertFalse(MlBudget.PES2017.write(payload, 1_000_000L, MlBudget.MAX + 100L))
+        assertFalse(MlBudget.PES2017.write(payload, 1_000_000L, -1L))
         assertEquals(58_694_800L, MlBudget.PES2017.read(payload)!!.transfer)
+        assertEquals(cap, MlBudget.PES2017.read(payload)!!.salaryCap)
     }
 
     @Test
     fun `export and re-import of a transfer edit keep every other byte`() {
         val backup = open("ml-s1.zip")
         val pkg = ml(backup)
+        val cap = MlBudget.PES2017.read(pkg.bytes)!!.salaryCap
         val edited = pkg.bytes.copyOf()
-        assertTrue(MlBudget.PES2017.write(edited, 55_555_500L, 0L))
+        assertTrue(MlBudget.PES2017.write(edited, 55_555_500L, cap))
         val exported = backup.rebuild(mapOf(pkg.dataPath to edited))
 
         val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
@@ -146,6 +155,96 @@ class Pes2017Test {
                 again.entries[i].bytes
             )
         }
+    }
+
+    // ---------------------------------------------------------------- salary budget
+
+    @Test
+    fun `the salary cap reads the club allowance in both saves`() {
+        val s1 = ml(open("ml-s1.zip"))
+        val s2 = ml(open("ml-s2.zip"))
+        val one = MlBudget.PES2017.read(s1.bytes)!!
+        val two = MlBudget.PES2017.read(s2.bytes)!!
+        // The cap did not move while the shown Salary Budget did.
+        assertEquals(one.salaryCap, two.salaryCap)
+        assertEquals(117_725_600L, one.salaryCap)
+        // wages = cap - salary shown. The file of S2 is the state after the youth signing.
+        assertEquals(106_936_800L, MlBudget.wages(one.salaryCap, 10_788_800L))
+        assertEquals(106_356_300L, MlBudget.wages(two.salaryCap, 11_369_300L))
+        // Sale of ROMERA 718,500 minus the signing of MIRCOLIAN 138,000.
+        assertEquals(
+            580_500L,
+            MlBudget.wages(one.salaryCap, 10_788_800L)!! -
+                MlBudget.wages(two.salaryCap, 11_369_300L)!!
+        )
+    }
+
+    @Test
+    fun `a salary edit writes the cap and keeps the transfer word`() {
+        val pkg = ml(open("ml-s1.zip"))
+        val read = MlBudget.PES2017.read(pkg.bytes)!!
+        // Ask for a Salary Budget of 50,000,000 with the wage bill unchanged.
+        val cap = MlBudget.capFor(read.salaryCap, 10_788_800L, 50_000_000L)!!
+        assertEquals(156_936_800L, cap)
+        val edited = pkg.bytes.copyOf()
+        assertTrue(MlBudget.PES2017.write(edited, read.transfer, cap))
+
+        val after = MlBudget.PES2017.read(edited)!!
+        assertEquals(read.transfer, after.transfer)
+        assertEquals(cap, after.salaryCap)
+        // The cap moved by the requested difference, so the wage bill is unchanged.
+        assertEquals(
+            MlBudget.wages(read.salaryCap, 10_788_800L),
+            MlBudget.wages(cap, 50_000_000L)
+        )
+        val changed = changedOffsets(pkg.bytes, edited)
+        assertTrue("changed $changed", changed.isNotEmpty())
+        assertTrue("changed $changed", changed.all { it in 0x867980 until 0x867984 })
+    }
+
+    @Test
+    fun `a salary the game cannot show is refused`() {
+        val read = MlBudget.PES2017.read(ml(open("ml-s1.zip")).bytes)!!
+        // A shown value above the cap cannot happen in the game.
+        assertNull(MlBudget.capFor(read.salaryCap, read.salaryCap + 100, 1_000_000L))
+        assertNull(MlBudget.capFor(read.salaryCap, 0, MlBudget.MAX + 100))
+        // Raising the shown value above the old cap is legal: the cap grows with it.
+        val raised = MlBudget.capFor(read.salaryCap, 10_788_800L, read.salaryCap + 1_000_000L)!!
+        assertEquals(read.salaryCap - 10_788_800L + read.salaryCap + 1_000_000L, raised)
+        assertTrue(raised <= MlBudget.MAX)
+    }
+
+    @Test
+    fun `a damaged PES 2017 block is refused instead of written`() {
+        val payload = ml(open("ml-s1.zip")).bytes.copyOf()
+        payload[0x86796C] = 1  // the word between the two money words is no longer zero
+        assertNull(MlBudget.PES2017.read(payload))
+        assertFalse(MlBudget.PES2017.write(payload, 1_000_000L, 1_000_000L))
+
+        val other = ml(open("ml-s1.zip")).bytes.copyOf()
+        other[0x86797C] = 1    // the word just before the cap is no longer zero
+        assertNull(MlBudget.PES2017.read(other))
+        assertFalse(MlBudget.PES2017.write(other, 1_000_000L, 1_000_000L))
+    }
+
+    @Test
+    fun `export and re-import of a salary edit keep every other byte`() {
+        val backup = open("ml-s2.zip")
+        val pkg = ml(backup)
+        val read = MlBudget.PES2017.read(pkg.bytes)!!
+        val cap = MlBudget.capFor(read.salaryCap, 11_369_300L, 20_000_000L)!!
+        val edited = pkg.bytes.copyOf()
+        assertTrue(MlBudget.PES2017.write(edited, read.transfer, cap))
+
+        val exported = backup.rebuild(mapOf(pkg.dataPath to edited))
+        val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
+        val rebuilt = again.packageFor(pkg.dataPath)!!
+        val after = MlBudget.PES2017.read(rebuilt.bytes)!!
+        assertEquals(read.transfer, after.transfer)
+        assertEquals(cap, after.salaryCap)
+        val changed = changedOffsets(pkg.bytes, rebuilt.bytes)
+        assertTrue("changed $changed", changed.isNotEmpty())
+        assertTrue("changed $changed", changed.all { it in 0x867980 until 0x867984 })
     }
 
     // ---------------------------------------------------------------- focus points
@@ -252,8 +351,9 @@ class Pes2017Test {
         val archive = resource("ml-s1.zip")
         val pkg = ml(open("ml-s1.zip"))
         val original = MlBudget.PES2017.read(pkg.bytes)!!.transfer
+        val cap = MlBudget.PES2017.read(pkg.bytes)!!.salaryCap
         val working = pkg.bytes.copyOf()
-        assertTrue(MlBudget.PES2017.write(working, 70_000_000L, 0L))
+        assertTrue(MlBudget.PES2017.write(working, 70_000_000L, cap))
 
         val before = SessionStore(dir)
         val snapshot = before.snapshotStore.save(archive, "ml-s1.zip")
@@ -267,7 +367,7 @@ class Pes2017Test {
             packagePath = pkg.dataPath,
             payloadSize = working.size.toLong(),
             transfer = 70_000_000L,
-            salaryCap = 0L,
+            salaryCap = cap,
             workingSha256 = Hashing.sha256(working),
             applied = true,
             updatedAt = 1L

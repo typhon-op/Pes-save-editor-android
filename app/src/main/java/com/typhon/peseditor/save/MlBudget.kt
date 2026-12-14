@@ -15,17 +15,24 @@ package com.typhon.peseditor.save
  * minus the squad's wages. Wages are not stored as one number either, so an absolute salary is
  * written as a delta to the cap: `newCap = (cap - salaryShown) + newSalaryShown`.
  *
- * ## PES 2017 (verified on the two supplied Master League saves, S1 and S2)
+ * ## PES 2017 (verified on five real Master League saves of two careers)
  *
  * ```
  * 0x867968  u32 BE  transfer budget / 100     586948 (58,694,800) and 624853 (62,485,300)
+ * 0x867980  u32 BE  salary cap / 100          1177256 (117,725,600) in both S1 and S2
  * ```
  *
- * Both words match the two screenshots of the same career exactly, and the word increases by
+ * Both words match the screenshots of the same career exactly, and the transfer word increases by
  * 37,905 units (3,790,500) after the sale of DANI ROMERA, the fee the game reported. The five
- * words after it and the two words before it are zero in both saves, which is the trust rule.
+ * words between the two money words and the two words before the transfer word are zero in all
+ * five saves, which is the trust rule.
  *
- * The PES 2017 salary cap was **not** found and is not offered: see `docs/SAVE_FORMAT.md`.
+ * The salary cap was proven by one board bonus in a third save (L3): the board added 168,600 to
+ * the Salary Budget and 71,300 to the Transfer Budget, and in the whole 11.6 MB payload exactly
+ * one word moved by each of those amounts, 1,686 units at `0x867980` and 713 units at `0x867968`.
+ * The squad did not change in that step, so the cap rose by the whole bonus. Its wage bill stays
+ * computed at load and is never stored: signing a youth player lowered the shown budget by his
+ * salary and changed only his contract record.
  */
 object MlBudget {
 
@@ -39,6 +46,12 @@ object MlBudget {
 
     /** PES 2017 transfer budget, u32 BE, counted in hundreds. */
     const val TRANSFER_OFFSET_2017 = 0x867968
+
+    /**
+     * PES 2017 salary cap, u32 BE, counted in hundreds, twenty-four bytes after the transfer
+     * word. The game shows the cap minus the squad's wages.
+     */
+    const val SALARY_OFFSET_2017 = 0x867980
 
     /** The save counts hundreds in both games. */
     const val UNIT = 100L
@@ -64,7 +77,7 @@ object MlBudget {
     val PES2017 = BudgetFormat(
         game = PesGame.PES2017,
         transferOffset = TRANSFER_OFFSET_2017,
-        salaryOffset = null,
+        salaryOffset = SALARY_OFFSET_2017,
         unit = UNIT,
         max = MAX
     )
@@ -174,15 +187,18 @@ class BudgetFormat(
     }
 
     /**
-     * The PES 2017 block: the transfer word is surrounded by seven zero words.
-     * Measured on S1 and S2, where all seven read zero.
+     * The PES 2017 block: the transfer word and the salary cap are separated by five zero words,
+     * and the two words before the transfer word are zero too. Measured on all five real saves
+     * (L1, L2, L3 of one career and S1, S2 of another), where the seven words read zero.
      */
     private fun trusted2017(data: ByteArray): Boolean {
-        if (transferOffset - 8 < MlBudget.HEADER_BYTES || transferOffset + 24 > data.size) return false
+        val salary = salaryOffset ?: return false
+        if (transferOffset - 8 < MlBudget.HEADER_BYTES || salary + 4 > data.size) return false
         for (gap in intArrayOf(-8, -4, 4, 8, 12, 16, 20)) {
             if (MlBudget.u32(data, transferOffset + gap) != 0L) return false
         }
         val transfer = MlBudget.u32(data, transferOffset)
-        return transfer in 1..maxUnits
+        val cap = MlBudget.u32(data, salary)
+        return transfer in 1..maxUnits && cap <= maxUnits && (transfer > 0 || cap > 0)
     }
 }

@@ -33,7 +33,7 @@ game's meaning. System-data packages are not edited.
 | Field | PES 2018 | PES 2017 |
 | --- | --- | --- |
 | Transfer budget | Verified | Verified |
-| Salary budget | Verified (written as the salary cap) | **Not verified, not offered** |
+| Salary budget | Verified (written as the salary cap) | Verified (written as the salary cap) |
 | Become a Legend focus points | Verified | Verified |
 
 ## Budgets
@@ -71,6 +71,7 @@ word 145,883,800 while the game shows three different salaries.
 | Field | Offset | Stored as |
 | --- | --- | --- |
 | Transfer budget | `0x867968` | u32 BE, value ÷ 100 |
+| Salary cap | `0x867980` | u32 BE, value ÷ 100 |
 | Focus points left | `0x9BCBE5` | u8, 0 to 21 |
 | Focus points in the pool | `0x9BCBE6` | u8, 21 in both saves |
 
@@ -80,9 +81,13 @@ rose by 3,790,500 after the reported sale of DANI ROMERA. Two Become a Legend sa
 0 and 21 focus points at `0x9BCBE5`, with 21 points spent in seven areas of three in F1 and none
 in F2; the pool byte reads 21 in both.
 
-The PES 2017 salary cap was not found. The displayed Salary Budget is not stored, and no word in
-the two saves can be shown to be the cap. The editor therefore does not write it; see
-[docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md) for the save that would settle it.
+The PES 2017 salary cap is `0x867980`, the same shape as PES 2018: the game shows the cap minus
+the squad's wages, and it computes the wage bill at load. Five real saves of two careers show the
+cap at 117,725,600 (S1, S2) and 7,076,000 / 7,244,600 (L1, L3). In L3 the board added 168,600 to
+the Salary Budget, and that one word moved by exactly 1,686 units in the whole 11.6 MB payload.
+Signing a youth player lowered the shown budget by his salary and moved no total, so no wage bill
+is stored. The editor asks for the value the game shows now, exactly as for PES 2018. See
+[docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md).
 
 ## Become a Legend focus points
 

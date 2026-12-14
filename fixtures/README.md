@@ -18,8 +18,8 @@ focus points. `BalFocusTest` always runs on them.
 | `bal-f1.zip` | `focus17.zip` → F1 | Become a Legend, 21 points spent, 0 left |
 | `bal-f2.zip` | `focus17.zip` → F2 | Become a Legend, 21 points left |
 
-`Pes2017Test` runs on them. The PES 2017 salary cap is not present in these files as a word, so
-it is not tested or offered.
+`Pes2017Test` runs on them. The PES 2017 salary cap is the word at `0x867980`; both Master League
+saves read 117,725,600 there, and `Pes2017Test` writes and re-imports a salary edit on them.
 
 ## Private save fixtures (not committed)
 
