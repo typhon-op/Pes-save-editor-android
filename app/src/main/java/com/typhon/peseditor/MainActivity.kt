@@ -3,23 +3,32 @@ package com.typhon.peseditor
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import com.typhon.peseditor.export.ExportJournal
 import com.typhon.peseditor.export.MediaExport
 import com.typhon.peseditor.export.MediaStoreGateway
+import com.typhon.peseditor.pes13.SafFolder
 import com.typhon.peseditor.save.SaveStore
 import com.typhon.peseditor.save.SessionStore
 import com.typhon.peseditor.save.SnapshotStore
+import com.typhon.peseditor.ui.AppGame
 import com.typhon.peseditor.ui.BudgetState
+import com.typhon.peseditor.ui.Pes13State
 import com.typhon.peseditor.ui.ThemeStore
 import com.typhon.peseditor.ui.TyphonRoot
 import com.typhon.peseditor.ui.UpdateChecker
@@ -31,6 +40,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The status bar stays visible: the window is laid out between the system bars, so no
+        // content is drawn under the clock, the battery indicator or the charging icon. This
+        // call also keeps that true on Android versions that default to edge-to-edge.
+        WindowCompat.setDecorFitsSystemWindows(window, true)
+
         val store = SaveStore(applicationContext)
         val themeStore = ThemeStore(applicationContext)
         val snapshots = SnapshotStore(applicationContext.filesDir)
@@ -55,7 +69,32 @@ class MainActivity : ComponentActivity() {
                     availableBytes = { store.usableBytes() }
                 )
             }
+            val pes13 = remember {
+                Pes13State(
+                    scope = scope,
+                    backupRoot = File(applicationContext.filesDir, "pes13/backups")
+                )
+            }
+            // The selected game survives a rotation. PES 2017/2018 share the native workspace;
+            // PES 2013 keeps its own folder workspace, so neither can read the other's offsets.
+            var selectedGame by rememberSaveable { mutableStateOf(AppGame.PES2018.name) }
+            val appGame = runCatching { AppGame.valueOf(selectedGame) }.getOrDefault(AppGame.PES2018)
             val context = LocalContext.current
+
+            fun takeFolderPermission(uri: Uri) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                }
+            }
+
+            fun folderLabel(uri: Uri): String {
+                val id = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
+                val name = id.substringAfterLast(':').substringAfterLast('/')
+                return name.ifBlank { "KONAMI" }
+            }
 
             LaunchedEffect(Unit) {
                 state.restoreSession()
@@ -78,6 +117,27 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) state.importFromUri(uri, queryDisplayName(uri))
+            }
+
+            // PES 2013 uses a folder picker for both directions. The imported folder is only
+            // read; the export writes a new folder tree at the destination the user picks.
+            val folderImport = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocumentTree()
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    takeFolderPermission(uri)
+                    pes13.importFolder(SafFolder(context, uri, folderLabel(uri)))
+                }
+            }
+
+            val folderExport = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocumentTree()
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    takeFolderPermission(uri)
+                    val folder = SafFolder(context, uri, folderLabel(uri))
+                    pes13.exportFolder(folder, folder)
+                }
             }
 
             // Share and Open act on the exact Downloads row that was verified, so they cannot
@@ -111,6 +171,14 @@ class MainActivity : ComponentActivity() {
 
             TyphonRoot(
                 state = state,
+                pes13 = pes13,
+                appGame = appGame,
+                onSelectGame = { pick ->
+                    selectedGame = pick.name
+                    val native = pick.native
+                    // Switching to PES 2013 leaves the 2017/2018 workspace loaded and untouched.
+                    if (native != null && native != state.game) state.switchGame(native)
+                },
                 onImport = {
                     importLauncher.launch(
                         arrayOf(
@@ -122,6 +190,8 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 onExport = { state.exportToDownloads() },
+                onImportFolder = { folderImport.launch(null) },
+                onExportFolder = { folderExport.launch(null) },
                 onShareExport = shareExport,
                 onOpenExport = openExport,
                 onGithub = { openUrl(UpdateChecker.REPO_URL) },

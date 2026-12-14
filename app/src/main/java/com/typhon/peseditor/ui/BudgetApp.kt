@@ -57,8 +57,13 @@ import com.typhon.peseditor.save.PesGame
 @Composable
 fun TyphonRoot(
     state: BudgetState,
+    pes13: Pes13State,
+    appGame: AppGame,
+    onSelectGame: (AppGame) -> Unit,
     onImport: () -> Unit,
     onExport: () -> Unit,
+    onImportFolder: () -> Unit,
+    onExportFolder: () -> Unit,
     onShareExport: () -> Unit,
     onOpenExport: () -> Unit,
     onGithub: () -> Unit,
@@ -73,15 +78,31 @@ fun TyphonRoot(
                 Column(Modifier.fillMaxSize()) {
                     Toolbar(
                         state = state,
+                        pes13 = pes13,
+                        appGame = appGame,
                         portrait = portrait,
+                        onSelectGame = onSelectGame,
                         onImport = {
                             if (state.hasUnsaved) state.confirmImport = true else onImport()
                         },
                         onExport = onExport,
+                        onImportFolder = onImportFolder,
+                        onExportFolder = onExportFolder,
                         onGithub = onGithub
                     )
                     Spacer(Modifier.height(10.dp))
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                        if (appGame.isFolderWorkspace) {
+                            Pes13Content(
+                                state = pes13,
+                                onImportFolder = onImportFolder,
+                                onExportFolder = onExportFolder,
+                                portrait = portrait
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            StorageCard(state, pes13)
+                            return@Column
+                        }
                         // The Master League cards are part of the screen for both games, before
                         // and after a save is loaded. Their values stay empty until a real save
                         // was read, and every input and action stays disabled until then.
@@ -101,7 +122,7 @@ fun TyphonRoot(
                                 ExportCard(state, onShareExport, onOpenExport)
                             }
                             Spacer(Modifier.height(10.dp))
-                            StorageCard(state)
+                            StorageCard(state, pes13)
                         } else {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TransferCard(state, Modifier.weight(1f))
@@ -118,11 +139,11 @@ fun TyphonRoot(
                                 ExportCard(state, onShareExport, onOpenExport)
                             }
                             Spacer(Modifier.height(10.dp))
-                            StorageCard(state)
+                            StorageCard(state, pes13)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
-                    BottomBar(state)
+                    if (appGame.isFolderWorkspace) Pes13BottomBar(pes13) else BottomBar(state)
                 }
             }
 
@@ -241,9 +262,14 @@ private fun updateMessage(result: UpdateChecker.Result?): String = when (result)
 @Composable
 private fun Toolbar(
     state: BudgetState,
+    pes13: Pes13State,
+    appGame: AppGame,
     portrait: Boolean,
+    onSelectGame: (AppGame) -> Unit,
     onImport: () -> Unit,
     onExport: () -> Unit,
+    onImportFolder: () -> Unit,
+    onExportFolder: () -> Unit,
     onGithub: () -> Unit
 ) {
     val pal = LocalPalette.current
@@ -257,20 +283,22 @@ private fun Toolbar(
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "${state.game.label} · FOOTBALL LIFE",
+                    "${appGame.label} · ${appGame.subtitle.uppercase()}",
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = if (portrait) 9.sp else 11.sp),
                     color = pal.textMuted,
                     maxLines = 1
                 )
+                val source = if (appGame.isFolderWorkspace) pes13.sourceLabel else state.sourceName
+                val loaded = if (appGame.isFolderWorkspace) pes13.isLoaded else state.isLoaded
                 Text(
-                    if (state.sourceName != null) state.sourceName!! else "No save imported",
+                    source ?: if (appGame.isFolderWorkspace) "No folder imported" else "No save imported",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (state.isLoaded) pal.text else pal.textFaint,
+                    color = if (loaded) pal.text else pal.textFaint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (state.modified) {
+            if (if (appGame.isFolderWorkspace) pes13.hasUnsaved else state.modified) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(50))
@@ -308,23 +336,35 @@ private fun Toolbar(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // The game switch is the editing context: a save of the other game is refused.
-            for (option in PesGame.entries) {
+            // PES 2013 is its own folder workspace, with its own detection and offsets.
+            for (option in AppGame.entries) {
                 ActionButton(
-                    if (option == state.game) "${option.label} ✓" else option.label,
-                    { state.switchGame(option) },
-                    accent = if (option == state.game) pal.accent else pal.textMuted,
+                    if (option == appGame) "${option.label} ✓" else option.label,
+                    { onSelectGame(option) },
+                    accent = if (option == appGame) pal.accent else pal.textMuted,
                     compact = portrait,
-                    filled = option == state.game
+                    filled = option == appGame
                 )
             }
-            ActionButton("Import save", onImport, accent = pal.accent, compact = portrait, filled = true)
-            ActionButton(
-                "Export save",
-                onExport,
-                accent = pal.accent,
-                compact = portrait,
-                enabled = state.canExport
-            )
+            if (appGame.isFolderWorkspace) {
+                ActionButton("Import folder", onImportFolder, accent = pal.accent, compact = portrait, filled = true)
+                ActionButton(
+                    "Export folder",
+                    onExportFolder,
+                    accent = pal.accent,
+                    compact = portrait,
+                    enabled = pes13.canExport
+                )
+            } else {
+                ActionButton("Import save", onImport, accent = pal.accent, compact = portrait, filled = true)
+                ActionButton(
+                    "Export save",
+                    onExport,
+                    accent = pal.accent,
+                    compact = portrait,
+                    enabled = state.canExport
+                )
+            }
             ActionButton(
                 "Theme: ${state.theme.name}",
                 { state.themePanel = true },
@@ -537,11 +577,15 @@ private fun FocusCard(state: BudgetState, modifier: Modifier) {
 // ------------------------------------------------------------------- stored files
 
 @Composable
-private fun StorageCard(state: BudgetState) {
+private fun StorageCard(state: BudgetState, pes13: Pes13State) {
     val pal = LocalPalette.current
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
         SectionHeader("Stored files", "Private copies kept by the editor", pal.textMuted)
         Spacer(Modifier.height(8.dp))
+        pes13.backupText?.let { backup ->
+            Text(backup, style = MaterialTheme.typography.bodySmall, color = pal.textMuted)
+            Spacer(Modifier.height(6.dp))
+        }
         Text(
             "The editor keeps an original copy of each imported save, and the working session. " +
                 "Cleanup removes the old copies. The active save and the newest copy are always kept.",

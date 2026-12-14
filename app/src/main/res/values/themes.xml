@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!--
+      The status bar is always visible. The app never enters fullscreen or immersive mode:
+      windowFullscreen is not set, the window draws the system bar backgrounds, and the content
+      view is laid out below the status bar by the decor view (see MainActivity, which sets
+      WindowCompat.setDecorFitsSystemWindows(window, true)).
+    -->
     <style name="Theme.TyphonPes" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#05070C</item>
         <item name="android:statusBarColor">#05070C</item>
         <item name="android:navigationBarColor">#05070C</item>
-        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>

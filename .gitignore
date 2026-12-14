@@ -23,3 +23,11 @@ fixtures/x18/
 # Python bytecode from the audit scripts
 __pycache__/
 *.pyc
+
+# Local probe scripts and the build toolchain
+.scratch/
+tools/jdk17/
+tools/sdk/
+tools/*.zip
+tools/*.tar.gz
+tools/*.log

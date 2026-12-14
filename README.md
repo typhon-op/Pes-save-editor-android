@@ -1,24 +1,29 @@
 # TYphon Save Editor
 
-An Android editor for the **Master League budgets and the Become a Legend focus points of
-PES 2017 and PES 2018 (Xbox 360, Europe)**. It reads a save made by the game's Android native
-port, lets you change the fields that were verified for the selected game, and writes a new file
-to Downloads. A game switch at the top of the screen selects the editing context. One screen, offline, no accounts. The launcher shows the app as
-**Pes save editor**; the project keeps its TYphon name.
+An Android editor for **PES 2017 and PES 2018 (Xbox 360, Europe)** and for the **PES 2013 Android
+native port**. It reads a save made by the game's Android port, lets you change the fields that
+were verified for the selected game, and writes the result to a new file or folder. A game
+selector at the top of the screen chooses the editing context: PES 2017, PES 2018 or PES 2013.
+One screen, offline, no accounts. The launcher shows the app as **Pes save editor**; the project
+keeps its TYphon name.
 
 ```
 Application     Pes save editor (com.typhon.peseditor)
-Version         0.1 (versionCode 9)
+Version         0.2 (versionCode 10)
 Minimum Android Android 10 / API 29
 Target          API 34
 Language        Kotlin + Jetpack Compose, no native code
 ```
 
+The status bar stays visible on every screen: the theme does not set `windowFullscreen`, the
+window draws the system bar backgrounds, and the activity keeps the content between the system
+bars with `WindowCompat.setDecorFitsSystemWindows(window, true)`.
+
 ## What the app does
 
 | Action | How |
 | --- | --- |
-| Import | Pick a native-port backup ZIP or a single `data.bin` with the system file picker |
+| Import | Pick a native-port backup ZIP or a single `data.bin`; for PES 2013 pick the KONAMI save folder with the folder picker |
 | Read | Finds the Master League and Become a Legend packages of the selected game |
 | Edit | Transfer budget, salary budget and Become a Legend focus points, each shown as Original, Draft and Applied |
 | Save changes | Writes the two budget words into an in-memory working copy and commits a session |
@@ -35,6 +40,25 @@ game's meaning. System-data packages are not edited.
 | Transfer budget | Verified | Verified |
 | Salary budget | Verified (written as the salary cap) | Verified (written as the salary cap) |
 | Become a Legend focus points | Verified | Verified |
+
+## PES 2013 Android folder
+
+PES 2013 on Android is the PC version and saves into a directory, not a ZIP:
+`Documents/KONAMI/Pro Evolution Soccer 2013/save/` with `ML01.bin`, `BL01.bin`, `EDIT.bin`,
+`OPTION.bin` and `settings.dat` beside it. **IMPORT FOLDER** reads the whole tree; **EXPORT
+FOLDER** writes the whole tree again below a folder named after the imported one.
+
+| Field | File | Offset | Type | Range |
+| --- | --- | --- | --- | --- |
+| 23 player abilities | `BL01.bin` | `0x3402` (+ every copy) | u8, bit 7 is a position flag | 1..99 |
+| Player money, 1500 records | `ML01.bin` | `0x7207C4` + n × 72 | u64 LE, stored = value × 100 | 0..999,999,900 |
+| Club value | `ML01.bin` | `0x1B7904` | i64 LE, stored units | 0..10^15 |
+
+The first card of the folder workspace lists every imported file with its size and SHA-256, and
+the export card shows the re-import check. Focus points, contracts, wages and growth type are
+not offered: the supplied files do not prove their offsets.
+
+[docs/PES2013.md](docs/PES2013.md) has the container format, the crypto and the evidence.
 
 ## Budgets
 
