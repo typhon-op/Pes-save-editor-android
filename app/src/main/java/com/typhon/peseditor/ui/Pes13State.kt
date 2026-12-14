@@ -13,7 +13,10 @@ import com.typhon.peseditor.pes13.Pes13FolderReader
 import com.typhon.peseditor.pes13.Pes13FolderWriter
 import com.typhon.peseditor.pes13.Pes13Layout
 import com.typhon.peseditor.pes13.Pes13MoneyTable
+import com.typhon.peseditor.pes13.Pes13Format
+import com.typhon.peseditor.pes13.Pes13Save
 import com.typhon.peseditor.pes13.Pes13Session
+import com.typhon.peseditor.save.Pes13Currency
 import com.typhon.peseditor.pes13.SafFolder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +33,60 @@ import java.io.File
  */
 class Pes13State(
     private val scope: CoroutineScope,
-    private val backupRoot: File
+    private val backupRoot: File,
+    private val currencyStorage: CurrencyStorage = MemoryCurrencyStorage()
 ) {
+    /**
+     * The PES 2013 currency. It has its own key and its own factors (EUR/USD/GBP 1.0x, JPY
+     * 100.0x), so it is independent of the PES 2017 and PES 2018 workspaces.
+     *
+     * No supplied PES 2013 file holds a currency field, so the state starts as UNKNOWN and the
+     * screen says "Unknown currency" until the user picks one. A selection is stored and restored
+     * after a restart; it is always labelled as a choice, never as a detection.
+     */
+    private val currencies = Pes13CurrencyBook(currencyStorage)
+
+    var currency by mutableStateOf(Pes13Currency.UNKNOWN)
+        private set
+
+    var currencySource by mutableStateOf(CurrencySource.DEFAULT)
+        private set
+
+    init {
+        adopt(currencies.choice())
+    }
+
+    private fun adopt(choice: Pes13Choice) {
+        currency = choice.currency
+        currencySource = choice.source
+    }
+
+    /** "British Pound (£)", or "Unknown currency". */
+    val currencyLabel: String get() = currency.displayName
+
+    val currencySourceLabel: String get() = Pes13Choice(currency, currencySource).sourceLabel
+
+    /** True when a currency with a known factor is in effect. */
+    val currencyKnown: Boolean get() = currency != Pes13Currency.UNKNOWN
+
+    /** The stored choice for PES 2013, so a restart shows the same currency. */
+    fun selectCurrency(next: Pes13Currency) {
+        if (!next.selectable || next == currency) return
+        currency = next
+        currencySource = CurrencySource.SELECTED
+        currencies.choose(next)
+        // Every draft was typed in the old currency, so they are dropped rather than misread.
+        moneyDrafts = emptyMap()
+        moneyValueDraft = ""
+        clubDraft = ""
+        banner = "Currency set to ${next.displayName}. The stored values are unchanged."
+    }
+
+    /** What the game shows for a Euro-reference value, or null when it cannot show it exactly. */
+    fun shown(reference: Long): Long? = currency.displayOrNull(reference)
+
+    /** The Euro-reference value for a value the user typed as the game shows it. */
+    fun referenceOf(displayed: Long): Long? = currency.referenceOrNull(displayed)
     var layout by mutableStateOf<Pes13Layout?>(null)
         private set
 
@@ -156,9 +211,14 @@ class Pes13State(
         clubDraft = text.filter { it.isDigit() }.take(18)
     }
 
+    /**
+     * Adds a money draft. The field holds the value as the game shows it in the selected
+     * currency; it is converted back to the Euro reference before it is kept. A value the
+     * currency cannot show exactly, or one outside the verified range, is refused.
+     */
     fun addMoneyDraft() {
         val record = moneyIndexDraft.trim().toIntOrNull()
-        val value = moneyValueDraft.trim().toLongOrNull()
+        val displayed = moneyValueDraft.trim().toLongOrNull()
         val table = mlSave?.moneyTable
         if (table == null) {
             lastError = "Import a Master League folder to edit money values."
@@ -168,8 +228,19 @@ class Pes13State(
             lastError = "The record must be 0 to ${table.count - 1}."
             return
         }
-        if (value == null || !table.isAcceptable(value)) {
-            lastError = "The value must be 0 to ${Pes13MoneyTable.MAX_GAME_VALUE}."
+        if (!currencyKnown) {
+            lastError = "Select the currency first. The PES 2013 save holds no currency field."
+            return
+        }
+        val value = displayed?.let { currency.referenceOrNull(it) }
+        if (value == null) {
+            lastError = "Enter the value in ${currency.displayName} that the game shows. " +
+                (if (currency.numerator == 1L) "" else "It must be a multiple of ${currency.numerator}. ")
+            return
+        }
+        if (!table.isAcceptable(value)) {
+            lastError = "The value must be 0 to ${shown(Pes13MoneyTable.MAX_GAME_VALUE) ?: "—"} " +
+                "${currency.code}, the largest this game can hold."
             return
         }
         moneyDrafts = moneyDrafts + (record to value.toString())
@@ -223,12 +294,29 @@ class Pes13State(
         }
 
         if (clubDraft.isNotBlank()) {
-            val value = clubDraft.trim().toLongOrNull()
-            if (value == null || moneyPath == null) {
-                lastError = "The club value is not a number this save can hold."
+            val displayed = clubDraft.trim().toLongOrNull()
+            val reference = displayed?.let { currency.referenceOrNull(it) }
+            val stored = reference?.let {
+                try {
+                    Math.multiplyExact(it, Pes13Format.MONEY_SCALE)
+                } catch (e: ArithmeticException) {
+                    null
+                }
+            }
+            if (stored == null || moneyPath == null) {
+                lastError = if (displayed == null) {
+                    "The club value is not a number this save can hold."
+                } else {
+                    "Enter the club value in ${currency.displayName} that the game shows, " +
+                        "within the range this save can hold."
+                }
                 return
             }
-            val issue = session.setClubValue(moneyPath, value)
+            if (stored < 0 || stored > Pes13Save.MAX_CLUB_VALUE) {
+                lastError = "The club value is larger than this save can hold."
+                return
+            }
+            val issue = session.setClubValue(moneyPath, stored)
             if (issue != null) {
                 lastError = issue
                 return

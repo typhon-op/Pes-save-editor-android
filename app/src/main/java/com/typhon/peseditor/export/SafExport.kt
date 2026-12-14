@@ -1,0 +1,189 @@
+package com.typhon.peseditor.export
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import com.typhon.peseditor.core.Hashing
+
+/**
+ * File names for an export. A duplicate is never resolved by appending a number after ".zip";
+ * the new file is renamed before the extension and ".zip" always stays last.
+ */
+object ExportNames {
+
+    /**
+     * [name] itself when the destination does not hold it, otherwise the first free name of
+     * `base_1.zip`, `base_2.zip`, ... and finally `base_New.zip`. Null when no name is free.
+     */
+    fun freeName(name: String, taken: Set<String>): String? {
+        val lower = taken.map { it.lowercase() }.toSet()
+        if (name.lowercase() !in lower) return name
+        val base = name.substringBeforeLast('.', name)
+        val extension = if (name.contains('.')) "." + name.substringAfterLast('.') else ""
+        for (index in 1..99) {
+            val candidate = "${base}_$index$extension"
+            if (candidate.lowercase() !in lower) return candidate
+        }
+        val fresh = "${base}_New$extension"
+        return if (fresh.lowercase() !in lower) fresh else null
+    }
+
+    /** True when the name still ends in ".zip" and has no "(1)" after the extension. */
+    fun isCleanArchiveName(name: String): Boolean {
+        if (!name.lowercase().endsWith(".zip")) return false
+        return !Regex("""\.zip\s*\(\d+\)$""", RegexOption.IGNORE_CASE).containsMatchIn(name)
+    }
+}
+
+/** The outcome of writing one export into a folder the user picked with the Storage Access Framework. */
+sealed class DeliveryResult {
+    class Written(
+        val name: String,
+        val folder: String,
+        val size: Long,
+        val sha256: String,
+        val uri: String
+    ) : DeliveryResult()
+
+    /** The destination already holds [name]; nothing was written. */
+    class Collision(val name: String, val alternative: String?) : DeliveryResult()
+
+    class Failed(val message: String) : DeliveryResult()
+}
+
+/**
+ * Writes an export to a folder the user chose with Android's Storage Access Framework.
+ *
+ * The folder is reached through the tree URI the picker returned, so no storage permission is
+ * needed and the user keeps control. A file is written only when the destination is known, and
+ * the file is always read back and hashed before it is reported as written.
+ */
+class SafExport(private val context: Context) {
+
+    private val resolver get() = context.contentResolver
+
+    /** The display name of the folder the user picked, for the success message. */
+    fun label(tree: Uri): String = runCatching {
+        val root = DocumentsContract.getTreeDocumentId(tree)
+        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, root)
+        resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+        ?: runCatching { DocumentsContract.getTreeDocumentId(tree).substringAfterLast(':').substringAfterLast('/') }
+            .getOrDefault("the folder you picked")
+
+    /** Every file name directly in the picked folder. */
+    fun fileNames(tree: Uri): Set<String> = runCatching {
+        val root = DocumentsContract.getTreeDocumentId(tree)
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, root)
+        val out = HashSet<String>()
+        resolver.query(
+            uri,
+            arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE),
+            null, null, null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val mime = cursor.getString(1)
+                if (mime == Document.MIME_TYPE_DIR) continue
+                cursor.getString(0)?.let { out.add(it) }
+            }
+        }
+        out
+    }.getOrDefault(emptySet())
+
+    fun hasFile(tree: Uri, name: String): Boolean =
+        fileNames(tree).any { it.equals(name, ignoreCase = true) }
+
+    /** [name], or the first free name the destination allows. */
+    fun freeName(tree: Uri, name: String): String? = ExportNames.freeName(name, fileNames(tree))
+
+    /**
+     * Writes [bytes] as [name] in the picked folder. With [overwrite] false an existing file is
+     * reported as a collision and nothing is changed. [verifyStored] checks the bytes read back
+     * before the file is reported as written; a non-null answer is a failure.
+     */
+    fun write(
+        tree: Uri,
+        name: String,
+        bytes: ByteArray,
+        overwrite: Boolean,
+        verifyStored: ((ByteArray) -> String?)? = null
+    ): DeliveryResult {
+        if (!ExportNames.isCleanArchiveName(name)) {
+            return DeliveryResult.Failed("The export name $name does not end in .zip.")
+        }
+        val root = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull()
+            ?: return DeliveryResult.Failed("The destination folder could not be read.")
+        val names = fileNames(tree)
+        val existing = names.firstOrNull { it.equals(name, ignoreCase = true) }
+        if (existing != null && !overwrite) {
+            return DeliveryResult.Collision(name, ExportNames.freeName(name, names))
+        }
+        val rootUri = DocumentsContract.buildDocumentUriUsingTree(tree, root)
+
+        val target = try {
+            if (existing != null) {
+                val child = childId(tree, root, existing)
+                    ?: return DeliveryResult.Failed("The existing $existing could not be found.")
+                DocumentsContract.buildDocumentUriUsingTree(tree, child)
+            } else {
+                DocumentsContract.createDocument(resolver, rootUri, "application/zip", name)
+                    ?: return DeliveryResult.Failed("The file $name could not be created in the folder you picked.")
+            }
+        } catch (e: Exception) {
+            return DeliveryResult.Failed("The file $name could not be created: ${e.message ?: "the provider refused it"}.")
+        }
+
+        try {
+            resolver.openOutputStream(target, "wt")?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: return DeliveryResult.Failed("The file $name could not be opened for writing.")
+        } catch (e: Exception) {
+            return DeliveryResult.Failed("The file $name could not be written: ${e.message ?: "the provider refused it"}.")
+        }
+
+        // Read the file back: the bytes and the hash decide, never the provider's metadata.
+        val stored = try {
+            resolver.openInputStream(target)?.use { it.readBytes() }
+        } catch (e: Exception) {
+            null
+        } ?: return DeliveryResult.Failed(
+            "The file $name was written but could not be read back. Check the folder before you use it."
+        )
+        if (stored.size != bytes.size || !stored.contentEquals(bytes)) {
+            return DeliveryResult.Failed(
+                "The file $name holds ${stored.size} byte(s) but ${bytes.size} were written. It is not verified."
+            )
+        }
+        verifyStored?.invoke(stored)?.let { issue ->
+            return DeliveryResult.Failed("The written ZIP did not pass its content check: $issue")
+        }
+        return DeliveryResult.Written(
+            name = name,
+            folder = label(tree),
+            size = stored.size.toLong(),
+            sha256 = Hashing.sha256(stored),
+            uri = target.toString()
+        )
+    }
+
+    private fun childId(tree: Uri, parentId: String, name: String): String? = runCatching {
+        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+        resolver.query(
+            uri,
+            arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME),
+            null, null, null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val display = cursor.getString(1)
+                if (display != null && display.equals(name, ignoreCase = true)) {
+                    return@use cursor.getString(0)
+                }
+            }
+            null
+        }
+    }.getOrNull()
+}

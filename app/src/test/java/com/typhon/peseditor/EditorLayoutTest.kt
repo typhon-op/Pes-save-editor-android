@@ -142,17 +142,15 @@ class EditorLayoutTest {
     }
 
     @Test
-    fun `pes 2017 defaults to midnight blue and pes 2018 to royal purple`() {
+    fun `both games default to pitch emerald`() {
         val book = GameThemeBook(MemoryStorage())
         val pes2017 = book.themeFor(PesGame.PES2017)
         val pes2018 = book.themeFor(PesGame.PES2018)
 
-        assertEquals("midnight_blue", pes2017.id)
-        assertEquals("Midnight Blue", pes2017.name)
-        assertEquals("royal_purple", pes2018.id)
-        assertEquals("Royal Purple", pes2018.name)
-        assertEquals(Themes.midnightBlue, pes2017)
-        assertEquals(Themes.royalPurple, pes2018)
+        assertEquals("pitch_emerald", pes2017.id)
+        assertEquals("Pitch Emerald", pes2017.name)
+        assertEquals(Themes.pitchEmerald, pes2017)
+        assertEquals(Themes.pitchEmerald, pes2018)
     }
 
     @Test
@@ -160,15 +158,15 @@ class EditorLayoutTest {
         val storage = MemoryStorage()
         val book = GameThemeBook(storage)
 
-        book.choose(PesGame.PES2017, Themes.goldEdition)
-        assertEquals("gold_edition", book.themeFor(PesGame.PES2017).id)
+        book.choose(PesGame.PES2017, Themes.championsNight)
+        assertEquals("champions_night", book.themeFor(PesGame.PES2017).id)
         // The PES 2018 workspace keeps its own default.
-        assertEquals("royal_purple", book.themeFor(PesGame.PES2018).id)
+        assertEquals("pitch_emerald", book.themeFor(PesGame.PES2018).id)
 
-        book.choose(PesGame.PES2018, Themes.cyberCyan)
-        assertEquals("cyber_cyan", book.themeFor(PesGame.PES2018).id)
+        book.choose(PesGame.PES2018, Themes.derbyCrimson)
+        assertEquals("derby_crimson", book.themeFor(PesGame.PES2018).id)
         // Switching back restores the choice made for PES 2017.
-        assertEquals("gold_edition", book.themeFor(PesGame.PES2017).id)
+        assertEquals("champions_night", book.themeFor(PesGame.PES2017).id)
         assertNotEquals(GameThemeBook.key(PesGame.PES2017), GameThemeBook.key(PesGame.PES2018))
     }
 
@@ -177,7 +175,7 @@ class EditorLayoutTest {
         val storage = MemoryStorage()
         storage.values[GameThemeBook.key(PesGame.PES2017)] = "theme_that_no_longer_exists"
         val book = GameThemeBook(storage)
-        assertEquals("midnight_blue", book.themeFor(PesGame.PES2017).id)
-        assertEquals("royal_purple", book.themeFor(PesGame.PES2018).id)
+        assertEquals("pitch_emerald", book.themeFor(PesGame.PES2017).id)
+        assertEquals("pitch_emerald", book.themeFor(PesGame.PES2018).id)
     }
 }

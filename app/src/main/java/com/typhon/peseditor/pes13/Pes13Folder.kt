@@ -68,12 +68,37 @@ class Pes13Layout(
     }
 }
 
+/** One inspected file, with the folder it came from and whether the game's own name was used. */
+private class Pes13Candidate(
+    val path: String,
+    val name: String,
+    val named: Boolean,
+    val check: Pes13Check
+) {
+    /**
+     * True when this file is a career save the editor may open. A file that does not carry the
+     * game's own name is accepted only when its own header names the same mode, so a renamed
+     * copy cannot be read as the other kind.
+     */
+    fun isUsable(): Boolean {
+        val ok = check as? Pes13Check.Ok ?: return false
+        if (!ok.header.kind.editable) return false
+        if (named) return true
+        return when (ok.header.kind) {
+            Pes13Kind.MASTER_LEAGUE -> ok.header.modeName.equals("Master League", ignoreCase = true)
+            Pes13Kind.BECOME_A_LEGEND -> ok.header.modeName.equals("Become a Legend", ignoreCase = true)
+            else -> false
+        }
+    }
+}
+
 /**
  * Finds the KONAMI save folder inside the tree the user picked.
  *
- * The folder is accepted only when it holds at least one real career save (Master League or
- * Become a Legend). Every save-named file in the chosen save folder must be valid: a malformed
- * ML01.bin/BL01.bin/EDIT.bin/OPTION.bin is a rejection, never a silent skip.
+ * The folder is accepted when it holds at least one real career save (Master League or Become a
+ * Legend). Each file is checked on its own: a malformed or unsupported save is listed as
+ * "Rejected" with its reason and is never edited, but it does not hide a valid save of the other
+ * kind. The folder is refused only when it holds no usable career save at all.
  */
 object Pes13Detect {
 
@@ -99,16 +124,25 @@ object Pes13Detect {
         val originals = LinkedHashMap<String, ByteArray>()
         for (file in files) originals[normalise(file.path)] = file.bytes
 
-        // Files whose name the game uses, grouped by the folder that holds them.
-        val candidates = LinkedHashMap<String, MutableList<Pes13Check>>()
-        val names = LinkedHashMap<String, MutableList<String>>()
-        for (path in originals.keys) {
+        // Every file that can carry a save is inspected: a file named as the game names it
+        // (ML01.bin, BL01.bin, EDIT.bin, OPTION.bin) and also any .bin whose content proves it
+        // is a career save. A save is never recognised by its name alone: the full structural
+        // check (magic, declared size, type byte, both checksums) must pass.
+        val candidates = LinkedHashMap<String, MutableList<Pes13Candidate>>()
+        val byPath = HashMap<String, Pes13Candidate>()
+        for ((path, bytes) in originals) {
             val name = path.substringAfterLast('/')
-            if (!Pes13Format.isSaveFileName(name)) continue
+            val named = Pes13Format.isSaveFileName(name)
+            if (!named && !name.lowercase().endsWith(".bin")) continue
+            val candidate = Pes13Candidate(
+                path = path,
+                name = name,
+                named = named,
+                check = Pes13Format.inspect(bytes, name)
+            )
             val dir = path.substringBeforeLast('/', "")
-            val check = Pes13Format.inspect(originals.getValue(path), name)
-            candidates.getOrPut(dir) { ArrayList() }.add(check)
-            names.getOrPut(dir) { ArrayList() }.add(name)
+            candidates.getOrPut(dir) { ArrayList() }.add(candidate)
+            byPath[path] = candidate
         }
         if (candidates.isEmpty()) {
             throw Pes13Exception(
@@ -117,56 +151,62 @@ object Pes13Detect {
             )
         }
 
-        val scored = candidates.entries.map { (dir, checks) ->
-            val saves = checks.mapNotNull { it as? Pes13Check.Ok }
-                .count { it.header.kind.editable }
-            Triple(dir, saves, checks)
+        val scored = candidates.entries.map { (dir, list) ->
+            val usable = list.filter { it.isUsable() }
+            // A save named as the game names it wins over a same-kind copy with another name.
+            Triple(dir, usable.count { it.named } * 1000 + usable.size, list)
         }
         val best = scored.maxByOrNull { it.second } ?: throw Pes13Exception("No PES 2013 save folder was found.")
-        if (best.second == 0) {
-            val reasons = best.third.filterIsInstance<Pes13Check.Fail>().map { it.reason }
-            throw Pes13Exception(
-                "The folder \"${best.first}\" has PES 2013 file names but no usable career save: " +
-                    reasons.distinct().joinToString("; ") + "."
-            )
-        }
         val saveDir = best.first
-        val failures = best.third.filterIsInstance<Pes13Check.Fail>()
-        if (failures.isNotEmpty()) {
+        val usableInBest = best.third.filter { it.isUsable() }
+        if (usableInBest.isEmpty()) {
+            val reasons = best.third.mapNotNull { (it.check as? Pes13Check.Fail)?.reason }
             throw Pes13Exception(
-                "The save folder \"$saveDir\" is not intact: " +
-                    failures.first().reason + ". The folder is refused, nothing is changed."
+                "The folder \"$saveDir\" has PES 2013 save files but no usable career save: " +
+                    reasons.distinct().joinToString("; ").ifBlank { "no Master League or Become a Legend file was found" } +
+                    ". Nothing was changed."
             )
         }
+
+        // Master League and Become a Legend are chosen independently: one rejected file of one
+        // kind never hides a valid save of the other kind.
+        fun pick(kind: Pes13Kind): Pes13Candidate? = best.third
+            .filter { it.isUsable() && (it.check as Pes13Check.Ok).header.kind == kind }
+            .sortedWith(compareByDescending<Pes13Candidate> { it.named }.thenBy { it.name })
+            .firstOrNull()
+
+        val ml = pick(Pes13Kind.MASTER_LEAGUE)
+        val bal = pick(Pes13Kind.BECOME_A_LEGEND)
 
         val saves = LinkedHashMap<String, Pes13Save>()
         val rows = ArrayList<Pes13FileRow>()
         for ((path, bytes) in originals) {
             val name = path.substringAfterLast('/')
-            val check = if (path.substringBeforeLast('/', "") == saveDir) {
-                Pes13Format.inspect(bytes, name)
-            } else if (Pes13Format.isSaveFileName(name)) {
-                // A save file outside the chosen save folder: keep it, but never edit it.
-                Pes13Format.inspect(bytes, name)
-            } else {
-                null
-            }
+            val candidate = byPath[path]
+            val inSaveDir = path.substringBeforeLast('/', "") == saveDir
+            val chosen = candidate != null && (path == ml?.path || path == bal?.path)
             val sha = Hashing.sha256(bytes)
-            when (check) {
-                is Pes13Check.Ok -> {
-                    val save = Pes13Save.parse(check.plain, name)
-                    if (path.substringBeforeLast('/', "") == saveDir) saves[path] = save
+            val check = candidate?.check
+            when {
+                check is Pes13Check.Ok && (chosen || inSaveDir) -> {
+                    saves[path] = Pes13Save.parse(check.plain, name)
                     rows.add(
                         Pes13FileRow(
                             path, name, bytes.size, sha, check.header.kind,
-                            if (path in saves) "Ready" else "Kept unchanged"
+                            if (chosen) "Ready" else "Kept unchanged"
                         )
                     )
                 }
-                is Pes13Check.Fail -> rows.add(
-                    Pes13FileRow(path, name, bytes.size, sha, null, "Kept unchanged")
+                check is Pes13Check.Ok -> rows.add(
+                    Pes13FileRow(path, name, bytes.size, sha, check.header.kind, "Kept unchanged")
                 )
-                null -> rows.add(
+                check is Pes13Check.Fail -> rows.add(
+                    Pes13FileRow(
+                        path, name, bytes.size, sha, null,
+                        "Rejected · " + check.reason.take(160)
+                    )
+                )
+                else -> rows.add(
                     Pes13FileRow(path, name, bytes.size, sha, null, "Kept unchanged")
                 )
             }

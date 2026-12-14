@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
@@ -46,13 +48,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.typhon.peseditor.R
+import com.typhon.peseditor.save.Currency
 import com.typhon.peseditor.save.MlBudget
 import com.typhon.peseditor.save.PesGame
 
 /**
- * The whole app on one screen. The layout follows the phone: cards stack in portrait and sit
- * side by side in landscape. All values live in [BudgetState], so a rotation keeps the loaded
- * save and every draft.
+ * The whole app on one screen, in the night-match style: a stadium backdrop, a compact matchday
+ * header, scoreboard finance cards and a frosted action dock.
+ *
+ * The layout follows the phone: cards stack in portrait and sit side by side in landscape. All
+ * values live in [BudgetState], so a rotation keeps the loaded save and every draft.
  */
 @Composable
 fun TyphonRoot(
@@ -69,14 +74,16 @@ fun TyphonRoot(
     onGithub: () -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
-    val pal = LocalPalette.current
     TyphonTheme(state.theme) {
+        val pal = LocalPalette.current
         Box(Modifier.fillMaxSize().background(pal.background)) {
-            StadiumBackdrop(pal.accent)
-            BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                val portrait = maxWidth < 620.dp
-                Column(Modifier.fillMaxSize()) {
-                    Toolbar(
+            StadiumBackdrop()
+            BoxWithConstraints(
+                Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                val portrait = ResponsiveLayout.stacksCards(maxWidth.value)
+                Column(Modifier.fillMaxSize().imePadding()) {
+                    MatchdayHeader(
                         state = state,
                         pes13 = pes13,
                         appGame = appGame,
@@ -91,7 +98,7 @@ fun TyphonRoot(
                         onGithub = onGithub
                     )
                     Spacer(Modifier.height(10.dp))
-                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) scroll@{
                         if (appGame.isFolderWorkspace) {
                             Pes13Content(
                                 state = pes13,
@@ -101,12 +108,16 @@ fun TyphonRoot(
                             )
                             Spacer(Modifier.height(10.dp))
                             StorageCard(state, pes13)
-                            return@Column
+                            return@scroll
                         }
                         // The Master League cards are part of the screen for both games, before
                         // and after a save is loaded. Their values stay empty until a real save
                         // was read, and every input and action stays disabled until then.
                         val layout = state.layout
+                        if (!state.isLoaded) {
+                            KickoffCard(state, Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                        }
                         if (portrait) {
                             TransferCard(state, Modifier.fillMaxWidth())
                             Spacer(Modifier.height(10.dp))
@@ -115,14 +126,6 @@ fun TyphonRoot(
                             } else {
                                 SalaryNoticeCard(state, Modifier.fillMaxWidth())
                             }
-                            Spacer(Modifier.height(10.dp))
-                            FocusCard(state, Modifier.fillMaxWidth())
-                            if (state.lastExport != null) {
-                                Spacer(Modifier.height(10.dp))
-                                ExportCard(state, onShareExport, onOpenExport)
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            StorageCard(state, pes13)
                         } else {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TransferCard(state, Modifier.weight(1f))
@@ -132,17 +135,17 @@ fun TyphonRoot(
                                     SalaryNoticeCard(state, Modifier.weight(1f))
                                 }
                             }
-                            Spacer(Modifier.height(10.dp))
-                            FocusCard(state, Modifier.fillMaxWidth())
-                            if (state.lastExport != null) {
-                                Spacer(Modifier.height(10.dp))
-                                ExportCard(state, onShareExport, onOpenExport)
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            StorageCard(state, pes13)
                         }
+                        Spacer(Modifier.height(10.dp))
+                        FocusCard(state, Modifier.fillMaxWidth())
+                        if (state.lastExport != null) {
+                            Spacer(Modifier.height(10.dp))
+                            ExportCard(state, onShareExport, onOpenExport)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        StorageCard(state, pes13)
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     if (appGame.isFolderWorkspace) Pes13BottomBar(pes13) else BottomBar(state)
                 }
             }
@@ -196,6 +199,38 @@ fun TyphonRoot(
                     dismissButton = {
                         TextButton(onClick = { state.confirmImport = false }) {
                             Text("CANCEL", color = pal.textMuted)
+                        }
+                    },
+                    containerColor = pal.panel
+                )
+            }
+
+            state.collisionName?.let { existing ->
+                AlertDialog(
+                    onDismissRequest = { state.cancelDelivery() },
+                    title = { Text("The file already exists", color = pal.text) },
+                    text = {
+                        Text(
+                            "The folder you picked already holds $existing. Overwrite it, or " +
+                                "save the new file as ${state.collisionRename ?: "a new name"}?",
+                            color = pal.textMuted
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { state.confirmOverwrite() }) {
+                            Text("OVERWRITE", color = pal.accent)
+                        }
+                    },
+                    dismissButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (state.collisionRename != null) {
+                                TextButton(onClick = { state.confirmRename() }) {
+                                    Text("RENAME", color = pal.accentAlt)
+                                }
+                            }
+                            TextButton(onClick = { state.cancelDelivery() }) {
+                                Text("CANCEL", color = pal.textMuted)
+                            }
                         }
                     },
                     containerColor = pal.panel
@@ -256,11 +291,18 @@ private fun updateMessage(result: UpdateChecker.Result?): String = when (result)
         "The update check failed: ${result.reason} This app is ${result.installed}."
 }
 
-// ------------------------------------------------------------------------ toolbar
+// ------------------------------------------------------------------ matchday header
+
+/** The colour of each status badge. Amber waits, emerald is loaded, the theme accent is pending. */
+private fun statusColor(status: MatchStatus, accent: Color): Color = when (status) {
+    MatchStatus.AWAITING -> Color(0xFFF5A524)
+    MatchStatus.LOADED -> Color(0xFF2BE07F)
+    MatchStatus.PENDING -> accent
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Toolbar(
+private fun MatchdayHeader(
     state: BudgetState,
     pes13: Pes13State,
     appGame: AppGame,
@@ -273,6 +315,10 @@ private fun Toolbar(
     onGithub: () -> Unit
 ) {
     val pal = LocalPalette.current
+    val folder = appGame.isFolderWorkspace
+    val loaded = if (folder) pes13.isLoaded else state.isLoaded
+    val unsaved = if (folder) pes13.hasUnsaved else state.hasUnsaved
+    val status = TyphonStatus.of(loaded, unsaved)
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -280,40 +326,22 @@ private fun Toolbar(
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
                 color = pal.accent
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     "${appGame.label} · ${appGame.subtitle.uppercase()}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = if (portrait) 9.sp else 11.sp),
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = if (portrait) 9.sp else 10.sp,
+                        letterSpacing = 0.8.sp
+                    ),
                     color = pal.textMuted,
-                    maxLines = 1
-                )
-                val source = if (appGame.isFolderWorkspace) pes13.sourceLabel else state.sourceName
-                val loaded = if (appGame.isFolderWorkspace) pes13.isLoaded else state.isLoaded
-                Text(
-                    source ?: if (appGame.isFolderWorkspace) "No folder imported" else "No save imported",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (loaded) pal.text else pal.textFaint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.height(3.dp))
+                StatusBadge(status.label, statusColor(status, pal.accent))
             }
-            if (if (appGame.isFolderWorkspace) pes13.hasUnsaved else state.modified) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(pal.accent.copy(alpha = 0.16f))
-                        .border(1.dp, pal.accent.copy(alpha = 0.7f), RoundedCornerShape(50))
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        "MODIFIED",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = pal.accent
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 Modifier
                     .size(38.dp)
@@ -331,51 +359,47 @@ private fun Toolbar(
             }
         }
         Spacer(Modifier.height(8.dp))
+        // The game switch is the editing context: a save of the other game is refused. PES 2013
+        // is its own folder workspace, with its own detection, offsets and currency rules.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (option in AppGame.entries) {
+                Chip(
+                    text = if (option == appGame) "${option.label} ✓" else option.label,
+                    onClick = { onSelectGame(option) },
+                    accent = if (option == appGame) pal.accent else pal.textMuted,
+                    selected = option == appGame
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionButton(
+                if (folder) "Import folder" else "Import save",
+                if (folder) onImportFolder else onImport,
+                modifier = Modifier.weight(1f),
+                accent = pal.accent,
+                filled = true,
+                icon = FootballIcon.IMPORT
+            )
+            ActionButton(
+                if (folder) "Export folder" else "Export save",
+                if (folder) onExportFolder else onExport,
+                modifier = Modifier.weight(1f),
+                accent = pal.accent,
+                enabled = if (folder) pes13.canExport else state.canExport,
+                icon = FootballIcon.EXPORT
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // The game switch is the editing context: a save of the other game is refused.
-            // PES 2013 is its own folder workspace, with its own detection and offsets.
-            for (option in AppGame.entries) {
-                ActionButton(
-                    if (option == appGame) "${option.label} ✓" else option.label,
-                    { onSelectGame(option) },
-                    accent = if (option == appGame) pal.accent else pal.textMuted,
-                    compact = portrait,
-                    filled = option == appGame
-                )
-            }
-            if (appGame.isFolderWorkspace) {
-                ActionButton("Import folder", onImportFolder, accent = pal.accent, compact = portrait, filled = true)
-                ActionButton(
-                    "Export folder",
-                    onExportFolder,
-                    accent = pal.accent,
-                    compact = portrait,
-                    enabled = pes13.canExport
-                )
-            } else {
-                ActionButton("Import save", onImport, accent = pal.accent, compact = portrait, filled = true)
-                ActionButton(
-                    "Export save",
-                    onExport,
-                    accent = pal.accent,
-                    compact = portrait,
-                    enabled = state.canExport
-                )
-            }
-            ActionButton(
-                "Theme: ${state.theme.name}",
-                { state.themePanel = true },
-                accent = pal.accentAlt,
-                compact = portrait
-            )
-            ActionButton(
-                if (state.updateBusy) "Checking…" else "Check for updates",
+            Chip("THEME", { state.themePanel = true }, accent = pal.accentAlt)
+            Chip(
+                if (state.updateBusy) "CHECKING…" else "CHECK FOR UPDATES",
                 { state.checkUpdates() },
                 accent = pal.textMuted,
-                compact = portrait,
                 enabled = !state.updateBusy
             )
         }
@@ -383,6 +407,26 @@ private fun Toolbar(
 }
 
 // -------------------------------------------------------------------------- cards
+
+/** The empty state before a save is loaded. */
+@Composable
+private fun KickoffCard(state: BudgetState, modifier: Modifier) {
+    val pal = LocalPalette.current
+    GlassPanel(modifier, accent = pal.accent, glow = false) {
+        SectionHeader(
+            "Kickoff",
+            "${state.game.label} · Xbox 360 Europe",
+            pal.accent,
+            icon = FootballIcon.PITCH
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Ready for kickoff — import a ${state.game.label} save to unlock club finances.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = pal.text
+        )
+    }
+}
 
 /**
  * The line both Master League cards show before a save is loaded. It states that nothing is
@@ -401,32 +445,70 @@ private fun LoadHint(state: BudgetState) {
     )
 }
 
+/** A value in save units as the game shows it, or a clear statement that it cannot. */
+private fun shownText(state: BudgetState, units: Long?): String {
+    if (units == null) return "—"
+    val displayed = state.currency.displayOrNull(units) ?: return "cannot be shown exactly"
+    return "${state.currency.symbol}${formatMoney(displayed)}"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TransferCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     val current = state.original
-            GlassPanel(modifier, accent = pal.accent, glow = state.canSave) {
-        SectionHeader("Transfer budget", "Stored directly in the save", pal.accent)
+    GlassPanel(modifier, accent = pal.accent, glow = state.canSave) {
+        SectionHeader(
+            "Transfer budget",
+            "Club Transfer War Chest · Direct Save Value",
+            pal.accent,
+            icon = FootballIcon.TRANSFER
+        )
         LoadHint(state)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Set your available signing funds using the verified limits for this save.",
+            style = MaterialTheme.typography.bodySmall,
+            color = pal.textMuted
+        )
+        Spacer(Modifier.height(8.dp))
         ValueStates(
-            caption = null,
-            original = current?.transfer,
-            draft = state.draftTransfer(),
-            applied = state.applied?.transfer,
+            caption = "Game display",
+            original = current?.transfer?.let { state.currency.displayOrNull(it) },
+            draft = state.draftTransfer()?.let { state.currency.displayOrNull(it) },
+            applied = state.applied?.transfer?.let { state.currency.displayOrNull(it) },
             accent = pal.accent
         )
+        Spacer(Modifier.height(8.dp))
+        CurrencyLine(state)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Stored value: " + (current?.transfer?.let { formatMoney(it) } ?: "—") +
+                " save units. The currency changes the display only.",
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
+        Spacer(Modifier.height(6.dp))
+        CurrencySelector(state)
         Spacer(Modifier.height(10.dp))
         NumberInput(
             label = "New transfer budget",
             value = state.transferDraft,
             enabled = state.budgetsReadable,
             onChange = { state.transferDraft = it },
-            accent = pal.accent
+            accent = pal.accent,
+            maxDigits = state.displayedMax.toString().length
+        )
+        Spacer(Modifier.height(6.dp))
+        QuickChips(
+            onChip = { state.quickFillTransfer(it) },
+            accent = pal.accent,
+            enabled = state.budgetsReadable
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "Largest ${formatMoney(MlBudget.MAX)}",
+            "In the currency the game shows. Largest ${formatMoney(state.displayedMax)}, " +
+                "steps of ${formatMoney(state.displayedStep)}",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
         )
@@ -437,28 +519,29 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
 private fun SalaryCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     val current = state.original
-            GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
-        SectionHeader("Salary budget", "Calculated from the salary cap", pal.accentAlt)
+    GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
+        SectionHeader(
+            "Salary budget",
+            "Squad Wage Bill · Derived from Salary Cap",
+            pal.accentAlt,
+            icon = FootballIcon.WAGE
+        )
         LoadHint(state)
         Spacer(Modifier.height(8.dp))
         Text(
-            "The game shows the salary cap minus the squad's wages. Enter the value the game " +
-                "shows now, and the value you want. The editor writes the cap.",
+            "In-game wage budget equals Salary Cap minus current squad wages. Enter your current " +
+                "and target display values—Typhon updates the underlying cap automatically.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
         Spacer(Modifier.height(4.dp))
-        Text(
-            "Currency: unknown. The save stores no reliable currency field.",
-            style = MaterialTheme.typography.labelSmall,
-            color = pal.textMuted
-        )
+        CurrencyLine(state)
         Spacer(Modifier.height(8.dp))
         ValueStates(
-            caption = "Salary cap",
-            original = current?.salaryCap,
-            draft = state.draftCap(),
-            applied = state.applied?.salaryCap,
+            caption = "Salary cap · game display",
+            original = current?.salaryCap?.let { state.currency.displayOrNull(it) },
+            draft = state.draftCap()?.let { state.currency.displayOrNull(it) },
+            applied = state.applied?.salaryCap?.let { state.currency.displayOrNull(it) },
             accent = pal.accentAlt
         )
         Spacer(Modifier.height(8.dp))
@@ -469,7 +552,8 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
                 enabled = state.budgetsReadable,
                 onChange = { state.salaryCurrentDraft = it },
                 accent = pal.accentAlt,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                maxDigits = state.displayedMax.toString().length
             )
             NumberInput(
                 label = "New salary budget",
@@ -477,9 +561,17 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
                 enabled = state.budgetsReadable,
                 onChange = { state.salaryNewDraft = it },
                 accent = pal.accentAlt,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                maxDigits = state.displayedMax.toString().length
             )
         }
+        Spacer(Modifier.height(6.dp))
+        QuickChips(
+            onChip = { state.quickFillSalary(it) },
+            accent = pal.accentAlt,
+            enabled = state.budgetsReadable,
+            label = "Quick-fill the new salary budget"
+        )
         Spacer(Modifier.height(6.dp))
         val wages = state.wageBill()
         Text(
@@ -499,7 +591,12 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
 private fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     GlassPanel(modifier, accent = pal.textMuted, glow = false) {
-        SectionHeader("Salary budget", "Not offered for ${state.game.label}", pal.textMuted)
+        SectionHeader(
+            "Salary budget",
+            "Not offered for ${state.game.label}",
+            pal.textMuted,
+            icon = FootballIcon.WAGE
+        )
         Spacer(Modifier.height(8.dp))
         Text(
             "The salary budget of ${state.game.label} was not located in the supplied saves, so " +
@@ -525,7 +622,12 @@ private fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
 private fun FocusCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
-        SectionHeader("Become Legend Focus Points", "Become a Legend · one byte in the career save", pal.accentAlt)
+        SectionHeader(
+            "Become Legend Focus Points",
+            "Become a Legend · one byte in the career save",
+            pal.accentAlt,
+            icon = FootballIcon.SAVE
+        )
         Spacer(Modifier.height(8.dp))
         Text(
             "The focus points the game shows as left to spend. The editor writes this value only. " +
@@ -556,7 +658,8 @@ private fun FocusCard(state: BudgetState, modifier: Modifier) {
                 { state.undoFocusDraft() },
                 accent = pal.textMuted,
                 compact = true,
-                enabled = state.focusReadable
+                enabled = state.focusReadable,
+                icon = FootballIcon.UNDO
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -580,7 +683,12 @@ private fun FocusCard(state: BudgetState, modifier: Modifier) {
 private fun StorageCard(state: BudgetState, pes13: Pes13State) {
     val pal = LocalPalette.current
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
-        SectionHeader("Stored files", "Private copies kept by the editor", pal.textMuted)
+        SectionHeader(
+            "Stored files",
+            "Private copies kept by the editor",
+            pal.textMuted,
+            icon = FootballIcon.FOLDER
+        )
         Spacer(Modifier.height(8.dp))
         pes13.backupText?.let { backup ->
             Text(backup, style = MaterialTheme.typography.bodySmall, color = pal.textMuted)
@@ -619,7 +727,7 @@ private fun StorageCard(state: BudgetState, pes13: Pes13State) {
 
 /**
  * The proof that an export finished: the exact name, folder, size and SHA-256 of the file that
- * was read back from Downloads, with the two actions the user needs next.
+ * was read back from the storage the user picked, with the two actions the user needs next.
  */
 @Composable
 private fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> Unit) {
@@ -628,8 +736,9 @@ private fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> Un
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.accent, glow = true) {
         SectionHeader(
             "Export completed successfully",
-            "The ZIP file is ready to transfer to your console",
-            pal.accent
+            "ZIP file ready",
+            pal.accent,
+            icon = FootballIcon.EXPORT
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -666,49 +775,131 @@ private fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> Un
     }
 }
 
+/**
+ * The currency line both Master League cards show: the selected currency with its symbol and its
+ * factor, then where the choice came from. It is never presented as detected unless the save
+ * proved it.
+ */
+@Composable
+private fun CurrencyLine(state: BudgetState) {
+    val pal = LocalPalette.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(pal.accent.copy(alpha = 0.12f))
+                .border(1.dp, pal.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(
+                currencyBadgeText(state.currency),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = pal.text,
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            state.currencySourceLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textMuted,
+            maxLines = 2
+        )
+    }
+    Spacer(Modifier.height(2.dp))
+    Text(
+        "Currency: ${state.currencyLabel}",
+        style = MaterialTheme.typography.labelSmall,
+        color = pal.textFaint
+    )
+}
+
+/** The five currencies the game can display. The factor is fixed, never a live rate. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CurrencySelector(state: BudgetState) {
+    val pal = LocalPalette.current
+    Column {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            for (option in Currency.choices) {
+                Chip(
+                    text = "${option.symbol} ${option.code}",
+                    onClick = { state.selectCurrency(option) },
+                    accent = if (option == state.currency) pal.accent else pal.textMuted,
+                    selected = option == state.currency
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Euro 1.0x · Dollar 1.0x · Pound 0.7x · Real 4.0x · Yen 130.0x",
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
+        Text(
+            "Your choice is stored for this game only and used next time.",
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
+    }
+}
+
 private fun sizeText(bytes: Long): String = when {
     bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
     bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
     else -> "$bytes bytes"
 }
 
-// ---------------------------------------------------------------------- bottom bar
+// ---------------------------------------------------------------------- bottom dock
 
 @Composable
 private fun BottomBar(state: BudgetState) {
     val pal = LocalPalette.current
     val status = state.banner ?: when {
-        !state.isLoaded -> "Import a ${state.game.label} save to start."
+        !state.isLoaded -> "Ready for kickoff — import a ${state.game.label} save to unlock club finances."
         state.modified -> "Changes are in memory. Export to write the file."
         state.budgetsReadable || state.focusReadable -> "Edit a value, then press SAVE CHANGES."
         else -> "The editable block was not recognised in this save."
     }
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            status,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (state.lastExport != null) {
-                pal.accent
-            } else pal.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionButton(
-                "Save changes",
-                { state.saveChanges() },
-                modifier = Modifier.weight(1f),
-                accent = pal.accent,
-                enabled = state.canSave,
-                filled = true
+    Column(Modifier.imePadding()) {
+        FrostedDock {
+            Text(
+                status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.lastExport != null) pal.accent else pal.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            ActionButton(
-                "Revert",
-                { state.revert() },
-                accent = pal.textMuted,
-                enabled = state.isLoaded && state.hasUnsaved
-            )
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton(
+                    "Save changes",
+                    { state.saveChanges() },
+                    modifier = Modifier.weight(1f),
+                    accent = pal.accent,
+                    enabled = state.canSave,
+                    filled = true,
+                    glow = state.draftsDirty || state.canSave,
+                    icon = FootballIcon.SAVE
+                )
+                ActionButton(
+                    "Undo",
+                    { state.undoDrafts() },
+                    accent = pal.textMuted,
+                    enabled = state.draftsDirty,
+                    icon = FootballIcon.UNDO
+                )
+                ActionButton(
+                    "Revert",
+                    { state.revert() },
+                    accent = pal.textMuted,
+                    enabled = state.isLoaded && state.hasUnsaved,
+                    icon = FootballIcon.REVERT
+                )
+            }
         }
     }
 }
@@ -735,27 +926,29 @@ private fun ThemePanel(state: BudgetState) {
             accent = pal.accent,
             glow = true
         ) {
-            SectionHeader("Colour theme", "Tap a theme to preview it", pal.accent)
+            SectionHeader(
+                "Colour theme",
+                "Tap a theme to preview it",
+                pal.accent,
+                icon = FootballIcon.THEME
+            )
             Spacer(Modifier.height(10.dp))
-            Themes.all.chunked(2).forEach { row ->
+            for (theme in Themes.all) {
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    row.forEach { theme ->
-                        ThemeSwatch(
-                            theme = theme,
-                            selected = theme.id == state.theme.id,
-                            onClick = { state.selectTheme(theme) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                    ThemeSwatch(
+                        theme = theme,
+                        selected = theme.id == state.theme.id,
+                        onClick = { state.selectTheme(theme) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "Your choice is saved and used next time.",
+                "Pitch Emerald is the default. Your choice is saved and used next time.",
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textFaint
             )
@@ -772,7 +965,8 @@ private fun NumberInput(
     enabled: Boolean,
     onChange: (String) -> Unit,
     accent: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maxDigits: Int = 9
 ) {
     val pal = LocalPalette.current
     Column(modifier) {
@@ -790,7 +984,11 @@ private fun NumberInput(
                 .height(52.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(pal.panelHigh)
-                .border(1.dp, if (enabled) accent.copy(alpha = 0.55f) else pal.border, RoundedCornerShape(9.dp))
+                .border(
+                    1.dp,
+                    if (enabled) accent.copy(alpha = 0.55f) else pal.border,
+                    RoundedCornerShape(9.dp)
+                )
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -803,7 +1001,7 @@ private fun NumberInput(
             BasicTextField(
                 value = value,
                 onValueChange = { text ->
-                    if (enabled) onChange(text.filter { it.isDigit() }.take(9))
+                    if (enabled) onChange(text.filter { it.isDigit() }.take(maxDigits))
                 },
                 enabled = enabled,
                 singleLine = true,
@@ -812,6 +1010,36 @@ private fun NumberInput(
                 cursorBrush = SolidColor(accent),
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+    }
+}
+
+/** The quick-fill chips: they change the draft only, never the save and never APPLIED. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickChips(
+    onChip: (Long?) -> Unit,
+    accent: Color,
+    enabled: Boolean,
+    label: String = "Quick-fill the transfer draft"
+) {
+    val pal = LocalPalette.current
+    Column {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            color = pal.textFaint
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (chip in QuickFill.chips) {
+                Chip(
+                    text = chip.label,
+                    onClick = { onChip(chip.amount) },
+                    accent = accent,
+                    enabled = enabled
+                )
+            }
         }
     }
 }
@@ -839,9 +1067,9 @@ private fun ValueStates(
             // show one row per value instead. Nothing is ever truncated.
             if (ValueMetrics.layoutFor(maxWidth.value) == ValueLayout.COLUMNS) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StateValue("Original", original, pal.textMuted, Modifier.weight(1f))
-                    StateValue("Draft", draft, accent, Modifier.weight(1f))
-                    StateValue("Applied", applied, pal.text, Modifier.weight(1f))
+                    StateValue("Original", original, pal.textMuted, Modifier.weight(1f), accent)
+                    StateValue("Draft", draft, accent, Modifier.weight(1f), accent)
+                    StateValue("Applied", applied, pal.text, Modifier.weight(1f), accent)
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -855,20 +1083,36 @@ private fun ValueStates(
 }
 
 @Composable
-private fun StateValue(label: String, value: Long?, color: Color, modifier: Modifier) {
+private fun StateValue(
+    label: String,
+    value: Long?,
+    color: Color,
+    modifier: Modifier,
+    accent: Color
+) {
     val pal = LocalPalette.current
     Column(
         modifier
             .clip(RoundedCornerShape(9.dp))
             .background(pal.panelHigh.copy(alpha = 0.55f))
+            .border(1.dp, pal.border.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
             .padding(horizontal = 7.dp, vertical = 6.dp)
     ) {
-        Text(
-            label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-            color = pal.textFaint,
-            maxLines = 1
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(4.dp)
+                    .clip(CircleShape)
+                    .background(if (label == "Draft") accent else pal.textFaint)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                label.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                color = pal.textFaint,
+                maxLines = 1
+            )
+        }
         Text(
             value?.let { formatMoney(it) } ?: "—",
             style = NumberStyle.copy(fontSize = ValueMetrics.COLUMN_FONT_SP.sp),

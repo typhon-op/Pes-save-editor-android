@@ -72,7 +72,7 @@ class Pes13FolderTest {
     }
 
     @Test
-    fun `a save file with a wrong declared size is refused`() {
+    fun `a Master League file with a wrong declared size is rejected and kept`() {
         val good = Pes13Fixtures.masterLeague()
         val plain = Pes13Crypt.decrypt(good)
         Pes13Format.writeI64(plain, Pes13Format.DECLARED_SIZE_OFFSET, 1234)
@@ -80,31 +80,71 @@ class Pes13FolderTest {
         val files = Pes13Fixtures.folder().map {
             if (it.path.endsWith("ML01.bin")) Pes13TreeFile(it.path, broken) else it
         }
-        val error = runCatching { detect(files) }.exceptionOrNull()
-        assertTrue(error is Pes13Exception)
-        assertTrue(error!!.message!!.contains("declares"))
+        // The broken file never hides the valid Become a Legend save of the same folder.
+        val layout = detect(files)
+        assertNull(layout.masterLeague())
+        assertNotNull(layout.becomeALegend())
+        val row = layout.rows.first { it.name == "ML01.bin" }
+        assertNull(row.kind)
+        assertTrue(row.status, row.status.startsWith("Rejected"))
+        assertTrue(row.status.contains("declares"))
     }
 
     @Test
-    fun `a file whose content is not the type its name promises is refused`() {
+    fun `a file whose content is not the type its name promises is rejected and kept`() {
         val files = Pes13Fixtures.folder().map {
             if (it.path.endsWith("ML01.bin")) Pes13TreeFile(it.path, Pes13Fixtures.becomeALegend()) else it
         }
-        val error = runCatching { detect(files) }.exceptionOrNull()
-        assertTrue(error is Pes13Exception)
-        assertTrue(error!!.message!!.contains("named ML01.bin"))
+        val layout = detect(files)
+        assertNull(layout.masterLeague())
+        assertNotNull(layout.becomeALegend())
+        val row = layout.rows.first { it.name == "ML01.bin" }
+        assertTrue(row.status, row.status.contains("named ML01.bin"))
     }
 
     @Test
-    fun `a corrupted checksum is refused`() {
+    fun `a corrupt Become a Legend file is rejected on its own`() {
         val good = Pes13Fixtures.becomeALegend()
         good[0x4000] = (good[0x4000].toInt() xor 0x7F).toByte()
         val files = Pes13Fixtures.folder().map {
             if (it.path.endsWith("BL01.bin")) Pes13TreeFile(it.path, good) else it
         }
+        val layout = detect(files)
+        assertNull(layout.becomeALegend())
+        assertNotNull(layout.masterLeague())
+        val row = layout.rows.first { it.name == "BL01.bin" }
+        assertTrue(row.status, row.status.contains("checksum"))
+    }
+
+    @Test
+    fun `a folder whose only career saves are corrupt is refused with the reasons`() {
+        val ml = Pes13Fixtures.masterLeague()
+        ml[0x4000] = (ml[0x4000].toInt() xor 0x7F).toByte()
+        val bl = Pes13Fixtures.becomeALegend()
+        bl[0x4000] = (bl[0x4000].toInt() xor 0x7F).toByte()
+        val files = Pes13Fixtures.folder().map {
+            when {
+                it.path.endsWith("ML01.bin") -> Pes13TreeFile(it.path, ml)
+                it.path.endsWith("BL01.bin") -> Pes13TreeFile(it.path, bl)
+                else -> it
+            }
+        }
         val error = runCatching { detect(files) }.exceptionOrNull()
         assertTrue(error is Pes13Exception)
-        assertTrue(error!!.message!!.contains("checksum"))
+        assertTrue(error!!.message!!.contains("no usable career save"))
+        assertTrue(error.message!!.contains("checksum"))
+    }
+
+    @Test
+    fun `a career save with another name is found by its content`() {
+        val files = Pes13Fixtures.folder().map {
+            if (it.path.endsWith("ML01.bin")) {
+                Pes13TreeFile(it.path.replace("ML01.bin", "SAVE01.bin"), it.bytes)
+            } else it
+        }
+        val layout = detect(files)
+        assertNotNull(layout.masterLeague())
+        assertEquals("SAVE01.bin", layout.masterLeague()!!.fileName)
     }
 
     @Test

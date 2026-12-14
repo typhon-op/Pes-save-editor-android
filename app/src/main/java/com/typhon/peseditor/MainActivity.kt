@@ -22,12 +22,14 @@ import androidx.core.view.WindowCompat
 import com.typhon.peseditor.export.ExportJournal
 import com.typhon.peseditor.export.MediaExport
 import com.typhon.peseditor.export.MediaStoreGateway
+import com.typhon.peseditor.export.SafExport
 import com.typhon.peseditor.pes13.SafFolder
 import com.typhon.peseditor.save.SaveStore
 import com.typhon.peseditor.save.SessionStore
 import com.typhon.peseditor.save.SnapshotStore
 import com.typhon.peseditor.ui.AppGame
 import com.typhon.peseditor.ui.BudgetState
+import com.typhon.peseditor.ui.CurrencyStore
 import com.typhon.peseditor.ui.Pes13State
 import com.typhon.peseditor.ui.ThemeStore
 import com.typhon.peseditor.ui.TyphonRoot
@@ -63,6 +65,7 @@ class MainActivity : ComponentActivity() {
                     store = store,
                     scope = scope,
                     themeStorage = themeStore,
+                    currencyStorage = CurrencyStore(applicationContext),
                     snapshots = snapshots,
                     sessions = sessions,
                     exporter = exporter,
@@ -72,7 +75,9 @@ class MainActivity : ComponentActivity() {
             val pes13 = remember {
                 Pes13State(
                     scope = scope,
-                    backupRoot = File(applicationContext.filesDir, "pes13/backups")
+                    backupRoot = File(applicationContext.filesDir, "pes13/backups"),
+                    // PES 2013 keeps its own currency key, apart from the other two games.
+                    currencyStorage = CurrencyStore(applicationContext)
                 )
             }
             // The selected game survives a rotation. PES 2017/2018 share the native workspace;
@@ -137,6 +142,25 @@ class MainActivity : ComponentActivity() {
                     takeFolderPermission(uri)
                     val folder = SafFolder(context, uri, folderLabel(uri))
                     pes13.exportFolder(folder, folder)
+                }
+            }
+
+            // PES 2017/2018 export: the user picks the destination folder with the SAF picker.
+            // The ZIP is already built and verified when this picker opens.
+            val safExport = remember { SafExport(context) }
+            val destinationPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocumentTree()
+            ) { uri: Uri? ->
+                if (uri == null) {
+                    state.cancelDelivery()
+                } else {
+                    takeFolderPermission(uri)
+                    state.deliverTo(uri, safExport)
+                }
+            }
+            LaunchedEffect(state.exportPickerRequest) {
+                if (state.exportPickerRequest > 0) {
+                    destinationPicker.launch(state.lastDestinationUri)
                 }
             }
 

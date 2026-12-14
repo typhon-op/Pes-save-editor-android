@@ -9,11 +9,14 @@ import com.typhon.peseditor.core.Hashing
 import com.typhon.peseditor.export.ExportArchiveBuilder
 import com.typhon.peseditor.export.ExportFile
 import com.typhon.peseditor.export.ExportResult
+import com.typhon.peseditor.export.DeliveryResult
 import com.typhon.peseditor.export.ExportSummary
 import com.typhon.peseditor.export.MediaExport
+import com.typhon.peseditor.export.SafExport
 import com.typhon.peseditor.save.BalFocus
 import com.typhon.peseditor.save.BalSession
 import com.typhon.peseditor.save.BudgetFormat
+import com.typhon.peseditor.save.Currency
 import com.typhon.peseditor.save.ExportCheck
 import com.typhon.peseditor.save.ExportExpectation
 import com.typhon.peseditor.save.FocusFormat
@@ -54,6 +57,7 @@ class BudgetState(
     private val store: SaveStore,
     private val scope: CoroutineScope,
     private val themeStorage: ThemeStorage,
+    private val currencyStorage: CurrencyStorage = MemoryCurrencyStorage(),
     private val snapshots: SnapshotStore? = null,
     private val sessions: SessionStore? = null,
     private val exporter: MediaExport? = null,
@@ -79,6 +83,144 @@ class BudgetState(
 
     /** Largest focus-points value the selected game's verified pool allows. */
     val focusMax: Int get() = focusFormat.max
+
+    /**
+     * The per-game memory of the user's currency choice. Each game has its own key, so the two
+     * workspaces keep separate choices across app restarts.
+     */
+    private val currencies = GameCurrencyBook(currencyStorage)
+
+    /**
+     * The currency the game shows this save in. The stored words never change meaning: the raw
+     * save units stay as they are, and the currency only converts between them and what the game
+     * displays. The reference is the Euro, so `displayed = Euro value × multiplier`.
+     *
+     * EUR (1.0x) was verified on PES 2017, where the game showed exactly the word × 100, and GBP
+     * (0.7x) on the supplied PES 2018 save, where a stored word of 8,000,000 (800,000,000 units)
+     * is shown as 560,000,000. USD, BRL and JPY use the specified fixed factors; no supplied save
+     * has shown them in a game yet.
+     */
+    var currency by mutableStateOf(Currency.EUR)
+        private set
+
+    /** How [currency] was chosen. The screen always says which of the three it is. */
+    var currencySource by mutableStateOf(CurrencySource.DEFAULT)
+        private set
+
+    /** "British Pound (£)"; "Unknown currency" when no factor is known. */
+    val currencyLabel: String
+        get() = if (currency == Currency.UNKNOWN) "Unknown currency"
+        else "${currency.label} (${currency.symbol})"
+
+    /** Plain words for where the selection came from, shown next to the currency. */
+    val currencySourceLabel: String
+        get() = CurrencyChoice(currency, currencySource).sourceLabel
+
+    /** One line with the currency and its source, used by both Master League cards. */
+    val currencySummary: String get() = "Currency: $currencyLabel · $currencySourceLabel"
+
+    /** What the game displays for a value in save units. Exact; an inexact value is an error. */
+    fun shown(units: Long): Long = currency.display(units)
+
+    /**
+     * What the game displays, or null when this currency cannot show the value exactly. The screen
+     * uses this so an inexact value is stated, never rounded and never a crash.
+     */
+    fun shownOrNull(units: Long): Long? = currency.displayOrNull(units)
+
+    /** Largest value the game can display, in displayed currency. */
+    val displayedMax: Long get() = currency.display(budget.max)
+
+    /** The smallest step the game can display, in displayed currency. */
+    val displayedStep: Long get() = MlBudget.UNIT * currency.numerator / currency.denominator
+
+    /**
+     * Puts [choice] in effect. A detection is not stored: it belongs to the loaded save, so the
+     * next save is judged on its own evidence. A user choice is already stored by [selectCurrency].
+     */
+    private fun adopt(choice: CurrencyChoice) {
+        currency = choice.currency
+        currencySource = choice.source
+    }
+
+    fun selectCurrency(next: Currency) {
+        if (!next.selectable) return
+        if (next == currency && currencySource == CurrencySource.SELECTED) return
+        adopt(CurrencyChoice(next, CurrencySource.SELECTED))
+        currencies.choose(game, next)
+        // The drafts are in the old currency; drop them so nothing is written by accident.
+        val shownTransfer = original?.transfer?.let { currency.displayOrNull(it) }
+        transferDraft = shownTransfer?.toString().orEmpty()
+        salaryCurrentDraft = ""
+        salaryNewDraft = ""
+        banner = if (original != null && shownTransfer == null) {
+            "Currency set to $currencyLabel. This save value cannot be shown exactly in that " +
+                "currency; enter a value the game can show. The stored value is unchanged."
+        } else {
+            "Currency set to $currencyLabel. The stored value is unchanged."
+        }
+    }
+
+    /**
+     * Applies a quick-fill chip to the transfer draft. The draft only: nothing is written to the
+     * save and APPLIED does not change until SAVE CHANGES is pressed. The value is clamped to the
+     * verified maximum and aligned to the step the game can show in this currency.
+     */
+    fun quickFillTransfer(amount: Long?) {
+        if (!budgetsReadable) return
+        val next = QuickFill.apply(parse(transferDraft), amount, displayedMax, displayedStep)
+        if (next == null) {
+            lastError = "That quick-fill value is outside the verified range of the transfer budget."
+            return
+        }
+        transferDraft = next.toString()
+    }
+
+    /**
+     * Applies a quick-fill chip to the new salary draft. It starts from the draft that is there,
+     * else from the current salary draft, else from the salary cap the game shows. The draft
+     * only; SAVE CHANGES still writes the cap.
+     */
+    fun quickFillSalary(amount: Long?) {
+        val start = original ?: return
+        val base = parse(salaryNewDraft) ?: parse(salaryCurrentDraft)
+            ?: currency.displayOrNull(start.salaryCap) ?: return
+        val next = QuickFill.apply(base, amount, displayedMax, displayedStep)
+        if (next == null) {
+            lastError = "That quick-fill value is outside the verified range of the salary budget."
+            return
+        }
+        salaryNewDraft = next.toString()
+    }
+
+    /**
+     * Drops every draft and puts the fields back to the imported values. The edits that SAVE
+     * CHANGES already applied stay in memory; REVERT drops those too.
+     */
+    fun undoDrafts() {
+        original?.let { start ->
+            transferDraft = currency.displayOrNull(start.transfer)?.toString().orEmpty()
+            salaryCurrentDraft = ""
+            salaryNewDraft = ""
+        }
+        balOriginal?.let { balDraft = (balApplied ?: it).toString() }
+        banner = "Drafts dropped. Applied changes stay in memory."
+    }
+
+    /**
+     * The currency the save itself proves, or null.
+     *
+     * The real saves were searched for every ASCII and UTF-16 spelling of the five codes, the
+     * symbols and the names "Euro", "Pound", "Dollar" and "Yen". The only matches are a player
+     * named SEIGNEUR, the competition "UEFA Europa League" and random bytes; no field holds a
+     * currency. The game takes the currency from the console's settings, which the save does not
+     * record in either game. So no save gives reliable evidence, and this returns null. The
+     * workspace then uses the user's stored choice for this game, or Euro as a stated default.
+     */
+    private fun detectCurrency(payload: ByteArray?): Currency? {
+        if (payload == null) return null
+        return null
+    }
 
     var backup by mutableStateOf<NativeBackup?>(null)
 
@@ -170,7 +312,9 @@ class BudgetState(
     val draftsDirty: Boolean
         get() {
             original?.let { start ->
-                if (transferDraft.trim() != start.transfer.toString()) return true
+                if (transferDraft.trim() != currency.displayOrNull(start.transfer)?.toString().orEmpty()) {
+                    return true
+                }
                 if (salaryCurrentDraft.isNotBlank() || salaryNewDraft.isNotBlank()) return true
             }
             balOriginal?.let { start ->
@@ -186,8 +330,12 @@ class BudgetState(
     private fun parse(text: String): Long? = text.trim().replace(",", "").toLongOrNull()
 
     /** The transfer draft as a value, or null when the field is empty or unusable. */
-    fun draftTransfer(): Long? =
-        parse(transferDraft)?.takeIf { it in 0..budget.max }
+    fun draftTransfer(): Long? {
+        val shown = parse(transferDraft) ?: return null
+        val units = currency.units(shown) ?: return null
+        // The save stores the value in hundreds, so a value between two words cannot be written.
+        return units.takeIf { budget.storesExactly(it) }
+    }
 
     /** The focus-points draft as a value, or null when it is empty or out of range. */
     fun draftFocus(): Int? =
@@ -212,8 +360,11 @@ class BudgetState(
     /** The cap implied by the salary drafts. Null when a salary draft is unusable. */
     private fun plannedCap(): Long? {
         val start = original ?: return null
-        val current = parse(salaryCurrentDraft) ?: return null
-        val wanted = parse(salaryNewDraft) ?: return null
+        val currentShown = parse(salaryCurrentDraft) ?: return null
+        val wantedShown = parse(salaryNewDraft) ?: return null
+        val current = currency.units(currentShown) ?: return null
+        val wanted = currency.units(wantedShown) ?: return null
+        if (!budget.storesExactly(current) || !budget.storesExactly(wanted)) return null
         return budget.capFor(start.salaryCap, current, wanted)
     }
 
@@ -283,6 +434,8 @@ class BudgetState(
         recovered = false
         lastExported = null
         lastExport = null
+        // The other game's choice is not this game's; each game keeps its own stored code.
+        adopt(currencies.choice(next))
         sessions?.clear()
         banner = "${next.label} editor selected. Import a ${next.label} save."
     }
@@ -394,7 +547,14 @@ class BudgetState(
             balAllocated = focus?.allocated
             balApplied = null
             balWorking = null
-            transferDraft = values?.transfer?.toString().orEmpty()
+            // A detected currency is this save's own; otherwise the user's stored choice for
+            // this game; otherwise the Euro default, labelled as a default.
+            val detected = detectCurrency(master?.bytes)
+            adopt(
+                if (detected != null) CurrencyChoice(detected, CurrencySource.DETECTED)
+                else currencies.choice(game)
+            )
+            transferDraft = values?.transfer?.let { currency.displayOrNull(it)?.toString() }.orEmpty()
             salaryCurrentDraft = ""
             salaryNewDraft = ""
             balDraft = focus?.focusPoints?.toString().orEmpty()
@@ -467,18 +627,21 @@ class BudgetState(
         }
         val transfer = draftTransfer()
         if (transfer == null) {
-            lastError = "Enter a transfer budget between 0 and ${budget.max}."
+            lastError = "Enter a transfer budget the game can show: a multiple of " +
+                "$displayedStep, up to $displayedMax ($currencyLabel)."
             return null
         }
         val cap = when {
             salaryCurrentDraft.isBlank() && salaryNewDraft.isBlank() -> start.salaryCap
             salaryCurrentDraft.isBlank() || salaryNewDraft.isBlank() -> {
-                lastError = "Enter both salary values: what the game shows now and the new value."
+                lastError = "Enter both salary values what the game shows now and the new value."
                 return null
             }
             else -> plannedCap() ?: run {
-                lastError = "Enter the salary the game shows now (0 to ${start.salaryCap}) " +
-                    "and a new salary budget up to ${budget.max}."
+                lastError = "Enter the salary the game shows now (0 to " +
+                    "${currency.displayOrNull(start.salaryCap) ?: "—"}) " +
+                    "and a new salary budget up to $displayedMax ($currencyLabel), in steps of " +
+                    "$displayedStep."
                 return null
             }
         }
@@ -529,7 +692,9 @@ class BudgetState(
     /** True when a budget draft differs from the imported value, used only for the message. */
     private fun draftChangesBudget(): Boolean {
         val start = original ?: return false
-        if (transferDraft.isNotBlank() && transferDraft.trim() != start.transfer.toString()) return true
+        if (transferDraft.isNotBlank() &&
+            transferDraft.trim() != currency.displayOrNull(start.transfer)?.toString()
+        ) return true
         return salaryCurrentDraft.isNotBlank() || salaryNewDraft.isNotBlank()
     }
 
@@ -641,11 +806,6 @@ class BudgetState(
             lastError = "Import a save before you export."
             return
         }
-        val runner = exporter
-        if (runner == null) {
-            lastError = "Export is not available on this device."
-            return
-        }
         val replacements = LinkedHashMap<String, ByteArray>()
         working?.let { if (current != null) replacements[current.dataPath] = it }
         balWorking?.let { if (legend != null) replacements[legend.dataPath] = it }
@@ -668,7 +828,6 @@ class BudgetState(
         }
         val masterLeague = current != null
         val zipName = ExportArchiveBuilder.fileName(game, masterLeague)
-        val folder = ExportArchiveBuilder.folder(game)
         val edited = current ?: legend ?: return
         val entryName = edited.dataPath.substringAfterLast('/')
             .ifBlank { zipName.removeSuffix(".zip") + ".bin" }
@@ -712,7 +871,8 @@ class BudgetState(
 
                     busy = "Creating ZIP archive..."
                     val archive = withContext(Dispatchers.Default) {
-                        ExportFile(zipName, folder, ExportArchiveBuilder.wrap(rebuilt, entryName))
+                        // The folder is chosen with the picker after this archive is verified.
+                        ExportFile(zipName, "", ExportArchiveBuilder.wrap(rebuilt, entryName))
                     }
                     // An archive save keeps its own entries; a bare save is one wrapped entry.
                     val expected = if (ExportArchiveBuilder.isZip(rebuilt)) {
@@ -729,30 +889,11 @@ class BudgetState(
                         return@execute
                     }
 
-                    busy = "Saving to Downloads..."
-                    val result = withContext(Dispatchers.IO) {
-                        runner.export(archive.bytes, archive.fileName, archive.folder) { stored ->
-                            ExportArchiveBuilder.verify(stored, expected)
-                        }
-                    }
-                    when (result) {
-                        is ExportResult.Published -> {
-                            lastExport = ExportSummary(
-                                fileName = archive.fileName,
-                                folder = archive.folder,
-                                size = archive.size,
-                                sha256 = archive.sha256,
-                                uri = result.uri
-                            )
-                            lastExported = archive.fileName
-                            banner = result.message
-                            refreshStorage()
-                        }
-                        is ExportResult.Failed -> lastError = result.message
-                        is ExportResult.Refused -> lastError = result.message
-                        ExportResult.Nothing -> lastError =
-                            "Export stage 'saving to Downloads' failed: the export did not start."
-                    }
+                    // The bytes are built and verified. The user now picks the destination with
+                    // Android's folder picker; nothing is written until that folder is known.
+                    pendingExport = PendingDelivery(archive, expected)
+                    exportPickerRequest += 1
+                    banner = "ZIP file ready. Choose the destination folder to save it."
                 }
             } catch (e: StaleOperationException) {
                 lastError = "A newer action replaced this export. Nothing was exported."
@@ -767,9 +908,132 @@ class BudgetState(
         }
     }
 
-    /** Hides the export result card. The file stays in Downloads. */
+    /** Hides the export result card. The file stays where it was written. */
     fun dismissExport() {
         lastExport = null
+    }
+
+    // ------------------------------------------------------- export destination
+
+    /** A verified ZIP waiting for the folder the user picks. */
+    class PendingDelivery(val file: ExportFile, val expected: Map<String, ByteArray>)
+
+    /** The verified ZIP that waits for a destination, or null. */
+    var pendingExport by mutableStateOf<PendingDelivery?>(null)
+        private set
+
+    /** Incremented when the destination picker must open. */
+    var exportPickerRequest by mutableStateOf(0)
+        private set
+
+    /** The destination file name that already exists, when the user must choose. */
+    var collisionName by mutableStateOf<String?>(null)
+        private set
+
+    /** The free name offered for a rename. */
+    var collisionRename by mutableStateOf<String?>(null)
+        private set
+
+    /** The last folder the user chose, shown by the next picker. */
+    var lastDestinationUri by mutableStateOf<Uri?>(null)
+        private set
+
+    var lastDestination by mutableStateOf<String?>(null)
+        private set
+
+    private var delivery: SafExport? = null
+    private var collisionTree: Uri? = null
+
+    /** The destination folder the user picked. A duplicate name asks before anything is written. */
+    fun deliverTo(tree: Uri, saf: SafExport) {
+        val pending = pendingExport ?: return
+        delivery = saf
+        lastDestinationUri = tree
+        val name = pending.file.fileName
+        val existing = saf.freeName(tree, name)
+        if (existing != null && existing != name) {
+            collisionName = name
+            collisionRename = existing
+            collisionTree = tree
+            return
+        }
+        writeDelivery(tree, name, overwrite = false)
+    }
+
+    /** Replaces the file that already exists in the chosen folder. */
+    fun confirmOverwrite() {
+        val tree = collisionTree ?: return
+        val name = collisionName ?: return
+        writeDelivery(tree, name, overwrite = true)
+    }
+
+    /** Writes the new file under the first free name, keeping ".zip" last. */
+    fun confirmRename() {
+        val tree = collisionTree ?: return
+        val name = collisionRename ?: return
+        writeDelivery(tree, name, overwrite = false)
+    }
+
+    /** The picker was closed without a folder, or the collision was dismissed. */
+    fun cancelDelivery() {
+        pendingExport = null
+        collisionName = null
+        collisionRename = null
+        collisionTree = null
+        delivery = null
+        banner = "The export was cancelled. No file was written."
+    }
+
+    private fun writeDelivery(tree: Uri, name: String, overwrite: Boolean) {
+        val pending = pendingExport
+        val saf = delivery
+        if (pending == null || saf == null) {
+            lastError = "The export was lost. Press EXPORT SAVE again."
+            return
+        }
+        collisionName = null
+        collisionRename = null
+        collisionTree = null
+        busy = if (overwrite) "Replacing $name..." else "Saving $name..."
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    saf.write(tree, name, pending.file.bytes, overwrite) { stored ->
+                        ExportArchiveBuilder.verify(stored, pending.expected)
+                    }
+                }
+                when (result) {
+                    is DeliveryResult.Written -> {
+                        lastExport = ExportSummary(
+                            fileName = result.name,
+                            folder = result.folder,
+                            size = result.size,
+                            sha256 = result.sha256,
+                            uri = result.uri
+                        )
+                        lastExported = result.name
+                        pendingExport = null
+                        banner = "ZIP file ready"
+                        refreshStorage()
+                    }
+                    is DeliveryResult.Collision -> {
+                        collisionName = result.name
+                        collisionRename = result.alternative
+                        collisionTree = tree
+                    }
+                    is DeliveryResult.Failed -> {
+                        pendingExport = null
+                        lastError = result.message
+                    }
+                }
+            } catch (e: CancellationException) {
+                banner = "The export was cancelled. No file was written."
+            } catch (e: Exception) {
+                lastError = "The export could not be written: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy = null
+            }
+        }
     }
 
     /** Restores an unfinished session after a process death. */
@@ -826,7 +1090,14 @@ class BudgetState(
                             sourceUri = session.sourceUri
                             snapshotId = session.sourceSha256
                             original = master?.let { budget.read(it.bytes) }
-                            transferDraft = if (master != null) session.transfer.toString() else ""
+                            val detected = detectCurrency(master?.bytes ?: legend?.bytes)
+                            adopt(
+                                if (detected != null) CurrencyChoice(detected, CurrencySource.DETECTED)
+                                else currencies.choice(game)
+                            )
+                            transferDraft = if (master != null) {
+                                currency.displayOrNull(session.transfer)?.toString().orEmpty()
+                            } else ""
                             salaryCurrentDraft = ""
                             salaryNewDraft = ""
                             sourceBytesSize = session.sourceSize
@@ -952,7 +1223,7 @@ class BudgetState(
                     val store = sessions
 
                     fun publish() {
-                        transferDraft = start?.transfer?.toString().orEmpty()
+                        transferDraft = start?.transfer?.let { currency.displayOrNull(it)?.toString() }.orEmpty()
                         salaryCurrentDraft = ""
                         salaryNewDraft = ""
                         balDraft = focusStart?.toString().orEmpty()
@@ -1023,8 +1294,10 @@ class BudgetState(
 
     fun wageBill(): Long? {
         val values = original ?: return null
-        val shown = parse(salaryCurrentDraft) ?: return null
-        return budget.wages(values.salaryCap, shown)
+        val shownNow = parse(salaryCurrentDraft) ?: return null
+        val shownUnits = currency.units(shownNow) ?: return null
+        val wages = budget.wages(values.salaryCap, shownUnits) ?: return null
+        return currency.displayOrNull(wages)
     }
 
     /** Reads the size of the private originals and session files. */

@@ -42,7 +42,7 @@ sealed interface ExportResult {
             get() = if (recovered) {
                 "Export completed after restart. The file is visible in Downloads."
             } else {
-                "Export completed successfully. The ZIP file is ready to transfer to your console."
+                "ZIP file ready"
             }
     }
 

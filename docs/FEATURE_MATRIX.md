@@ -98,7 +98,11 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Feature | Status |
 | --- | --- |
 | One screen, cards stack in portrait and sit side by side in landscape | Implemented; not viewed on a device |
-| Ten colour themes, choice kept | Implemented |
+| Three football themes (Pitch Emerald default, Champions Night, Derby Crimson), choice kept per game | Implemented; not viewed on a device |
+| Night-match backdrop: floodlight glow, vignette, pitch markings at about 5% opacity | Implemented; not viewed on a device |
+| Compact matchday header with game badge and a save-state badge | Implemented |
+| Quick-fill chips (+10M, +100M, MAX) change the draft only | Implemented; rules tested on the JVM |
+| Technical notes accordion, collapsed by default | Implemented; not viewed on a device |
 | Import replaces an edited save only after a confirmation | Implemented |
 | Error dialog with the import reason | Implemented |
 | GitHub update check, APK link only with a verified SHA-256 and size | Verified (checker logic) |
@@ -111,6 +115,6 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | PES 2017 saves | Different version markers; refused by the probe |
 | Become a Legend, career players, staff, clubs | Removed from the app; not part of this scope |
 | Player attributes, contracts, statistics | No verified byte range; not offered |
-| Currency symbol or exchange rate | The save holds no reliable currency field |
+| Automatic currency detection or a live exchange rate | The save holds no currency field; the user picks one of five fixed factors per game (PES 2017/2018) or one of four for PES 2013 |
 | Salary budget written directly | It is not stored; only the cap is |
 | Signing or re-signing a console package | Out of scope |

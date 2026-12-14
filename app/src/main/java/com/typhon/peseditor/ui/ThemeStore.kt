@@ -24,9 +24,9 @@ class ThemeStore(context: Context) : ThemeStorage {
 /**
  * The default theme of each game, and the per-game memory of a manual choice.
  *
- * PES 2017 opens in Midnight Blue and PES 2018 in Royal Purple. A theme the user picks is stored
- * for the selected game only, so choosing one for PES 2017 never changes the PES 2018 workspace.
- * Each game keeps its own key, so switching back restores that game's chosen theme.
+ * Every game opens in Pitch Emerald, the app default. A theme the user picks is stored for the
+ * selected game only, so choosing one for PES 2017 never changes the PES 2018 workspace. Each game
+ * keeps its own key, so switching back restores that game's chosen theme.
  */
 class GameThemeBook(private val storage: ThemeStorage) {
 
@@ -43,8 +43,8 @@ class GameThemeBook(private val storage: ThemeStorage) {
 
     companion object {
         fun defaultFor(game: PesGame): AppTheme = when (game) {
-            PesGame.PES2017 -> Themes.midnightBlue
-            PesGame.PES2018 -> Themes.royalPurple
+            PesGame.PES2017 -> Themes.pitchEmerald
+            PesGame.PES2018 -> Themes.pitchEmerald
         }
 
         fun key(game: PesGame): String = when (game) {

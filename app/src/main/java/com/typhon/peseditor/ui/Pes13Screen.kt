@@ -2,7 +2,6 @@ package com.typhon.peseditor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.typhon.peseditor.pes13.Pes13Attributes
 import com.typhon.peseditor.pes13.Pes13Format
 import com.typhon.peseditor.pes13.Pes13Layout
+import com.typhon.peseditor.save.Pes13Currency
 
 /**
  * The PES 2013 workspace.
@@ -44,6 +45,10 @@ import com.typhon.peseditor.pes13.Pes13Layout
  * It edits a folder, not a ZIP: the file table shows every file of the imported KONAMI folder,
  * including the ones the editor keeps unchanged, and the export writes the complete structure
  * back. The cards use the same theme and the same panel style as the 2017 and 2018 workspaces.
+ *
+ * PES 2013 has its own currency rules: EUR, USD and GBP show the same number, and JPY shows the
+ * Euro-reference value × 100. The save holds no currency field, so the state starts as
+ * "Unknown currency" until the user picks one.
  */
 @Composable
 fun Pes13Content(
@@ -52,11 +57,12 @@ fun Pes13Content(
     onExportFolder: () -> Unit,
     portrait: Boolean
 ) {
-    val pal = LocalPalette.current
     FolderCard(state, onImportFolder, onExportFolder, portrait)
+    Spacer(Modifier.height(10.dp))
+    CurrencyCard13(state)
     if (state.lastError == null && state.layout == null) {
         Spacer(Modifier.height(10.dp))
-        NotesCard()
+        TechnicalNotesCard(NOTES_13, accent = LocalPalette.current.accentAlt)
         return
     }
     Spacer(Modifier.height(10.dp))
@@ -70,7 +76,7 @@ fun Pes13Content(
         ExportCard13(state)
     }
     Spacer(Modifier.height(10.dp))
-    NotesCard()
+    TechnicalNotesCard(NOTES_13, accent = LocalPalette.current.accentAlt)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -86,27 +92,41 @@ private fun FolderCard(
         SectionHeader(
             "PES 2013 Android folder",
             "Documents/KONAMI · Pro Evolution Soccer 2013/save",
-            pal.accent
+            pal.accent,
+            icon = FootballIcon.FOLDER
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "PES 2013 on Android is the PC version. Its save is a folder, not a ZIP package. " +
-                "Pick the KONAMI folder with IMPORT FOLDER; the editor keeps every file and every " +
-                "subfolder, works on a copy, and never writes to the folder you picked.",
+            "Select your KONAMI save folder. Typhon clones the full directory safely in memory " +
+                "and never overwrites your original files.",
+            style = MaterialTheme.typography.bodySmall,
+            color = pal.textMuted
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "PES 2013 on Android is the PC version. Its save is a folder, not a ZIP package. The " +
+                "editor keeps every file and every subfolder, works on a copy, and never writes to " +
+                "the folder you picked.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
         Spacer(Modifier.height(10.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ActionButton("Import folder", onImport, accent = pal.accent, filled = true, compact = portrait)
-            ActionButton("Export folder", onExport, accent = pal.accent, enabled = state.canExport, compact = portrait)
+            ActionButton(
+                "Import folder", onImport, accent = pal.accent, filled = true,
+                compact = portrait, icon = FootballIcon.IMPORT
+            )
+            ActionButton(
+                "Export folder", onExport, accent = pal.accent,
+                enabled = state.canExport, compact = portrait, icon = FootballIcon.EXPORT
+            )
         }
         Spacer(Modifier.height(8.dp))
         Text(
             if (state.sourceLabel != null) {
                 "Loaded: ${state.sourceLabel}" + (state.layout?.let { " · " + it.summary() } ?: "")
             } else {
-                "No folder loaded."
+                "Ready for kickoff — import your KONAMI save folder to start."
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (state.isLoaded) pal.text else pal.textFaint,
@@ -119,12 +139,65 @@ private fun FolderCard(
     }
 }
 
+/**
+ * The PES 2013 currency card. It shows the currency in effect and its source, and offers the four
+ * PES 2013 currencies. The factors are PES 2013's own and are not the 2017/2018 factors.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CurrencyCard13(state: Pes13State) {
+    val pal = LocalPalette.current
+    GlassPanel(Modifier.fillMaxWidth(), accent = pal.accentAlt, glow = false) {
+        SectionHeader(
+            "PES 2013 currency",
+            "Euro reference · PES 2013 rules only",
+            pal.accentAlt,
+            icon = FootballIcon.WAGE
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Currency: ${state.currencyLabel}",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = pal.text
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            if (state.currencyKnown) {
+                "${state.currency.multiplierLabel} of the Euro value · ${state.currencySourceLabel}"
+            } else {
+                "Unknown currency · ${state.currencySourceLabel}"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textMuted
+        )
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (option in Pes13Currency.choices) {
+                Chip(
+                    text = "${option.symbol} ${option.code}",
+                    onClick = { state.selectCurrency(option) },
+                    accent = if (option == state.currency) pal.accent else pal.textMuted,
+                    selected = option == state.currency
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Euro 1.0x · Dollar 1.0x · Pound 1.0x · Yen 100.0x. The choice is stored for PES 2013 " +
+                "only and used next time. The save holds no currency field, so nothing is detected: " +
+                "the currency is your choice, not a claim about the file.",
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
+    }
+}
+
 @Composable
 private fun FilesCard(layout: Pes13Layout?) {
     val pal = LocalPalette.current
     val rows = layout?.rows ?: return
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.accentAlt, glow = false) {
-        SectionHeader("Files", "${rows.size} file(s), structure kept", pal.accentAlt)
+        SectionHeader("Files", "${rows.size} file(s), structure kept", pal.accentAlt, icon = FootballIcon.NOTES)
         Spacer(Modifier.height(8.dp))
         Column(Modifier.fillMaxWidth().heightIn(max = 230.dp).verticalScroll(rememberScrollState())) {
             for (row in rows) {
@@ -156,13 +229,21 @@ private fun FilesCard(layout: Pes13Layout?) {
     }
 }
 
+/** How one Euro-reference value reads in the current PES 2013 currency. */
+private fun shownText(state: Pes13State, reference: Long?): String {
+    if (reference == null) return "—"
+    if (!state.currencyKnown) return number(reference) + " (Euro value)"
+    val displayed = state.shown(reference) ?: return "cannot be shown exactly"
+    return "${state.currency.symbol}${number(displayed)}"
+}
+
 @Composable
 private fun MasterLeagueCard(state: Pes13State) {
     val pal = LocalPalette.current
     val save = state.mlSave
     if (save == null) {
         GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
-            SectionHeader("Master League", "No Master League save in this folder", pal.textMuted)
+            SectionHeader("Master League", "No Master League save in this folder", pal.textMuted, icon = FootballIcon.PITCH)
             Spacer(Modifier.height(6.dp))
             Text(
                 "Import a KONAMI folder that holds ML01.bin to edit the Master League values.",
@@ -173,10 +254,13 @@ private fun MasterLeagueCard(state: Pes13State) {
         return
     }
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.accent, glow = state.hasChanges) {
-        SectionHeader("Master League", save.header.summary(), pal.accent)
+        SectionHeader("Master League", save.header.summary(), pal.accent, icon = FootballIcon.PITCH)
         Spacer(Modifier.height(8.dp))
 
         val club = save.clubValue
+        // The word is a stored unit value; one game value is 100 stored units.
+        val clubReference = club?.takeIf { it % Pes13Format.MONEY_SCALE == 0L }
+            ?.div(Pes13Format.MONEY_SCALE)
         Text(
             "CLUB VALUE · 64-bit word at 0x%X".format(Pes13Format.CLUB_VALUE_ML),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -191,16 +275,20 @@ private fun MasterLeagueCard(state: Pes13State) {
             )
         } else {
             Text(
-                "Stored ${number(club)} · shown ${number(club / Pes13Format.MONEY_SCALE)}",
+                "Stored ${number(club)} · shown ${shownText(state, clubReference)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.text
             )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                 P13Input(
-                    label = "New club value (stored)",
+                    label = if (state.currencyKnown) {
+                        "New club value (${state.currency.code})"
+                    } else {
+                        "New club value (stored)"
+                    },
                     value = state.clubDraft,
-                    enabled = state.isLoaded,
+                    enabled = state.isLoaded && state.currencyKnown,
                     accent = pal.accent,
                     modifier = Modifier.weight(1f),
                     onChange = state::draftClub
@@ -208,8 +296,13 @@ private fun MasterLeagueCard(state: Pes13State) {
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                "The PC editor reads and writes this word as one signed 64-bit value. Its in-game " +
-                    "label is not confirmed, so change it only on a folder you can restore.",
+                if (state.currencyKnown) {
+                    "The value you type is what the game shows. Typhon converts it back to the " +
+                        "stored word exactly; a value that cannot be shown exactly is refused."
+                } else {
+                    "Select a currency above to enter the value the game shows. Until then the " +
+                        "stored word is shown unchanged."
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textFaint
             )
@@ -233,8 +326,8 @@ private fun MasterLeagueCard(state: Pes13State) {
             )
         } else {
             Text(
-                "Game values in the imported file: record 1 = ${number(table.gameValue(1))}, " +
-                    "record 2 = ${number(table.gameValue(2))}.",
+                "Game values in the imported file: record 1 = ${shownText(state, table.gameValue(1))}, " +
+                    "record 2 = ${shownText(state, table.gameValue(2))}.",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.text
             )
@@ -249,19 +342,26 @@ private fun MasterLeagueCard(state: Pes13State) {
                     onChange = { state.moneyIndexDraft = it.filter { c -> c.isDigit() }.take(4) }
                 )
                 P13Input(
-                    label = "New game value",
+                    label = if (state.currencyKnown) {
+                        "New value (${state.currency.code})"
+                    } else {
+                        "New game value"
+                    },
                     value = state.moneyValueDraft,
-                    enabled = state.isLoaded,
+                    enabled = state.isLoaded && state.currencyKnown,
                     accent = pal.accentAlt,
                     modifier = Modifier.weight(1f),
-                    onChange = { state.moneyValueDraft = it.filter { c -> c.isDigit() }.take(9) }
+                    onChange = { state.moneyValueDraft = it.filter { c -> c.isDigit() }.take(12) }
                 )
-                ActionButton("Add", state::addMoneyDraft, accent = pal.accentAlt, compact = true, enabled = state.isLoaded)
+                ActionButton(
+                    "Add", state::addMoneyDraft, accent = pal.accentAlt, compact = true,
+                    enabled = state.isLoaded && state.currencyKnown
+                )
             }
             for ((record, text) in state.moneyDrafts) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Record $record → ${number(text.toLongOrNull() ?: 0)}",
+                        "Record $record → ${shownText(state, text.toLongOrNull())}",
                         style = MaterialTheme.typography.labelSmall,
                         color = pal.accentAlt,
                         modifier = Modifier.weight(1f)
@@ -287,7 +387,10 @@ private fun LegendCard(state: Pes13State) {
     val save = state.balSave
     if (save == null) {
         GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
-            SectionHeader("Become a Legend", "No Become a Legend save in this folder", pal.textMuted)
+            SectionHeader(
+                "Become a Legend", "No Become a Legend save in this folder",
+                pal.textMuted, icon = FootballIcon.TRANSFER
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 "Import a KONAMI folder that holds BL01.bin to edit the player values.",
@@ -298,7 +401,10 @@ private fun LegendCard(state: Pes13State) {
         return
     }
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.accentAlt, glow = state.hasChanges) {
-        SectionHeader("Become a Legend", save.header.summary(), pal.accentAlt)
+        SectionHeader(
+            "Become a Legend", save.header.summary(),
+            pal.accentAlt, icon = FootballIcon.TRANSFER
+        )
         Spacer(Modifier.height(6.dp))
         val block = save.abilityBlock
         if (block == null) {
@@ -311,7 +417,7 @@ private fun LegendCard(state: Pes13State) {
             return@GlassPanel
         }
         Text(
-            "${Pes13Attributes.all.size} values at 0x%X, kept in sync across %d copies. " .format(
+            "${Pes13Attributes.all.size} values at 0x%X, kept in sync across %d copies. ".format(
                 Pes13Format.ABILITY_BASE, block.count
             ) + "Range 1 to 99. Bit 7 of each byte is a position flag and is never changed.",
             style = MaterialTheme.typography.bodySmall,
@@ -367,7 +473,8 @@ private fun ExportCard13(state: Pes13State) {
         SectionHeader(
             if (result?.ok == true && state.reimportIssues.isEmpty()) "Export verified" else "Export result",
             state.exportNote,
-            if (result?.ok == true) pal.accent else pal.textMuted
+            if (result?.ok == true) pal.accent else pal.textMuted,
+            icon = FootballIcon.EXPORT
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -394,65 +501,61 @@ private fun ExportCard13(state: Pes13State) {
     }
 }
 
-@Composable
-private fun NotesCard() {
-    val pal = LocalPalette.current
-    GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
-        SectionHeader("What this workspace can and cannot prove", accent = pal.textMuted)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "The encryption, the CRCs, the header, the ability values, the Master League money " +
-                "table and the club value word were measured on the supplied KONAMI folder. " +
-                "No edited save was loaded in the PES 2013 Android port, so in-game acceptance is " +
-                "not claimed. The focus points, contracts, wages and growth type are not offered: " +
-                "the supplied files do not prove their offsets, and a guessed offset would damage " +
-                "the career.",
-            style = MaterialTheme.typography.bodySmall,
-            color = pal.textMuted
-        )
-    }
-}
+/** Every verification detail of the PES 2013 workspace, kept in one collapsed accordion. */
+private const val NOTES_13 =
+    "The encryption, the CRCs, the header, the ability values, the Master League money table " +
+        "and the club value word were measured on the supplied KONAMI folder. No edited save was " +
+        "loaded in the PES 2013 Android port, so in-game acceptance is not claimed. The focus " +
+        "points, contracts, wages and growth type are not offered: the supplied files do not " +
+        "prove their offsets, and a guessed offset would damage the career. The currency is a " +
+        "display rule chosen in this workspace, not a field of the save."
 
-/** The bottom actions of the PES 2013 workspace. */
+/** The bottom action dock of the PES 2013 workspace. */
 @Composable
 fun Pes13BottomBar(state: Pes13State) {
     val pal = LocalPalette.current
     val status = state.banner ?: when {
-        !state.isLoaded -> "Import the KONAMI folder to start."
+        !state.isLoaded -> "Ready for kickoff — import your KONAMI save folder to start."
         state.draftsPending -> "Drafts are not applied. Press SAVE CHANGES."
         state.hasChanges -> "Changes are in the working copy. Export the folder to write them."
         else -> "Edit a value, then press SAVE CHANGES."
     }
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            status,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (state.exportResult?.ok == true) pal.accent else pal.textMuted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionButton(
-                "Save changes",
-                { state.saveChanges() },
-                modifier = Modifier.weight(1f),
-                accent = pal.accent,
-                enabled = state.isLoaded,
-                filled = true
+    Column(Modifier.imePadding()) {
+        FrostedDock {
+            Text(
+                status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.exportResult?.ok == true) pal.accent else pal.textMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
-            ActionButton(
-                "Undo",
-                { state.undoLast() },
-                accent = pal.textMuted,
-                enabled = state.canUndo
-            )
-            ActionButton(
-                "Revert",
-                { state.revertAll() },
-                accent = pal.textMuted,
-                enabled = state.isLoaded && state.hasUnsaved
-            )
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton(
+                    "Save changes",
+                    { state.saveChanges() },
+                    modifier = Modifier.weight(1f),
+                    accent = pal.accent,
+                    enabled = state.isLoaded,
+                    filled = true,
+                    glow = state.draftsPending,
+                    icon = FootballIcon.SAVE
+                )
+                ActionButton(
+                    "Undo",
+                    { state.undoLast() },
+                    accent = pal.textMuted,
+                    enabled = state.canUndo,
+                    icon = FootballIcon.UNDO
+                )
+                ActionButton(
+                    "Revert",
+                    { state.revertAll() },
+                    accent = pal.textMuted,
+                    enabled = state.isLoaded && state.hasUnsaved,
+                    icon = FootballIcon.REVERT
+                )
+            }
         }
     }
 }
@@ -483,7 +586,7 @@ private fun P13Input(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(48.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(pal.panelHigh)
                 .border(1.dp, if (enabled) accent.copy(alpha = 0.55f) else pal.border, RoundedCornerShape(9.dp))

@@ -40,182 +40,69 @@ data class AppTheme(
     private fun luminance(c: Color): Float = 0.299f * c.red + 0.587f * c.green + 0.114f * c.blue
 }
 
+/**
+ * The three football palettes. Pitch Emerald is the default. There is no fourth theme.
+ *
+ * Each one is a night-match palette: a very dark background, a brighter panel layer for the
+ * cards, and two accents. The text colours keep a high contrast against every panel.
+ */
 object Themes {
-    val midnightBlue = AppTheme(
-        id = "midnight_blue",
-        name = "Midnight Blue",
-        background = Color(0xFF060A18),
-        backgroundAlt = Color(0xFF0A1026),
-        surface = Color(0xFF0C1430),
-        panel = Color(0xFF101B3A),
-        panelHigh = Color(0xFF16244A),
-        border = Color(0xFF24365F),
-        accent = Color(0xFF4F8CFF),
-        accentAlt = Color(0xFF8A6BFF),
-        text = Color(0xFFE8EEFF),
-        textMuted = Color(0xFF93A5C8),
-        textFaint = Color(0xFF5B6E92)
+
+    /** Default: deep stadium turf, crisp pitch-line borders, emerald and gold accents. */
+    val pitchEmerald = AppTheme(
+        id = "pitch_emerald",
+        name = "Pitch Emerald",
+        background = Color(0xFF05100B),
+        backgroundAlt = Color(0xFF081810),
+        surface = Color(0xFF0A1C14),
+        panel = Color(0xFF0C241A),
+        panelHigh = Color(0xFF113020),
+        border = Color(0xFF2A6047),
+        accent = Color(0xFF2BE07F),
+        accentAlt = Color(0xFFE8C25A),
+        text = Color(0xFFE9FFF3),
+        textMuted = Color(0xFFA6C9B7),
+        textFaint = Color(0xFF6E9481)
     )
 
-    val emeraldGreen = AppTheme(
-        id = "emerald_green",
-        name = "Emerald Green",
-        background = Color(0xFF04100B),
-        backgroundAlt = Color(0xFF071812),
-        surface = Color(0xFF081B14),
-        panel = Color(0xFF0B2119),
-        panelHigh = Color(0xFF0F2B21),
-        border = Color(0xFF1E4A39),
-        accent = Color(0xFF22E07A),
-        accentAlt = Color(0xFF22B8CF),
-        text = Color(0xFFE6FFF3),
-        textMuted = Color(0xFF8FBBA8),
-        textFaint = Color(0xFF5B8474)
+    /** Midnight indigo with royal purple and electric cyan accents. */
+    val championsNight = AppTheme(
+        id = "champions_night",
+        name = "Champions Night",
+        background = Color(0xFF070A1E),
+        backgroundAlt = Color(0xFF0B0F2C),
+        surface = Color(0xFF10143A),
+        panel = Color(0xFF141A44),
+        panelHigh = Color(0xFF1C2356),
+        border = Color(0xFF3A3F86),
+        accent = Color(0xFF8B5CFF),
+        accentAlt = Color(0xFF22E6FF),
+        text = Color(0xFFEDF0FF),
+        textMuted = Color(0xFFAFB6E0),
+        textFaint = Color(0xFF7B83B5)
     )
 
-    val crimsonRed = AppTheme(
-        id = "crimson_red",
-        name = "Crimson Red",
-        background = Color(0xFF120406),
-        backgroundAlt = Color(0xFF1A070A),
-        surface = Color(0xFF200A0E),
-        panel = Color(0xFF280D13),
-        panelHigh = Color(0xFF331117),
-        border = Color(0xFF5A2028),
-        accent = Color(0xFFFF3B5C),
+    /** Dark carbon panels with crimson stadium-flare accents. */
+    val derbyCrimson = AppTheme(
+        id = "derby_crimson",
+        name = "Derby Crimson",
+        background = Color(0xFF0A0708),
+        backgroundAlt = Color(0xFF110D0E),
+        surface = Color(0xFF161213),
+        panel = Color(0xFF1C1718),
+        panelHigh = Color(0xFF241D1E),
+        border = Color(0xFF4A2B2F),
+        accent = Color(0xFFFF3B4E),
         accentAlt = Color(0xFFFF8A3D),
-        text = Color(0xFFFFEDF0),
-        textMuted = Color(0xFFC79AA3),
-        textFaint = Color(0xFF8E6570)
+        text = Color(0xFFFFF1F1),
+        textMuted = Color(0xFFCFA9AC),
+        textFaint = Color(0xFF96797C)
     )
 
-    val royalPurple = AppTheme(
-        id = "royal_purple",
-        name = "Royal Purple",
-        background = Color(0xFF0C0617),
-        backgroundAlt = Color(0xFF120A22),
-        surface = Color(0xFF160C2A),
-        panel = Color(0xFF1C1035),
-        panelHigh = Color(0xFF261545),
-        border = Color(0xFF3E2A66),
-        accent = Color(0xFFB06BFF),
-        accentAlt = Color(0xFFFF6BD6),
-        text = Color(0xFFF3ECFF),
-        textMuted = Color(0xFFA995C7),
-        textFaint = Color(0xFF746193)
-    )
+    /** The three themes, in the order the switcher shows them. */
+    val all = listOf(pitchEmerald, championsNight, derbyCrimson)
 
-    val cyberCyan = AppTheme(
-        id = "cyber_cyan",
-        name = "Cyber Cyan",
-        background = Color(0xFF05070C),
-        backgroundAlt = Color(0xFF080C14),
-        surface = Color(0xFF0B1119),
-        panel = Color(0xFF0E1620),
-        panelHigh = Color(0xFF121C28),
-        border = Color(0xFF1B2A3A),
-        accent = Color(0xFF00E5FF),
-        accentAlt = Color(0xFF7C4DFF),
-        text = Color(0xFFE7F1FF),
-        textMuted = Color(0xFF7E90A6),
-        textFaint = Color(0xFF4A5A6E)
-    )
-
-    val sunsetOrange = AppTheme(
-        id = "sunset_orange",
-        name = "Sunset Orange",
-        background = Color(0xFF140704),
-        backgroundAlt = Color(0xFF1D0B06),
-        surface = Color(0xFF22100A),
-        panel = Color(0xFF2A140C),
-        panelHigh = Color(0xFF351A10),
-        border = Color(0xFF5A2C18),
-        accent = Color(0xFFFF8A3D),
-        accentAlt = Color(0xFFFF4D6D),
-        text = Color(0xFFFFF0E6),
-        textMuted = Color(0xFFD3A38A),
-        textFaint = Color(0xFF96684F)
-    )
-
-    val graphiteDark = AppTheme(
-        id = "graphite_dark",
-        name = "Graphite Dark",
-        background = Color(0xFF0A0B0C),
-        backgroundAlt = Color(0xFF101214),
-        surface = Color(0xFF141618),
-        panel = Color(0xFF191C1F),
-        panelHigh = Color(0xFF212529),
-        border = Color(0xFF2E343A),
-        accent = Color(0xFFC3CBD6),
-        accentAlt = Color(0xFF7E8894),
-        text = Color(0xFFF2F5F8),
-        textMuted = Color(0xFF9AA4AF),
-        textFaint = Color(0xFF6A747F)
-    )
-
-    val pureBlack = AppTheme(
-        id = "pure_black",
-        name = "Pure Black",
-        background = Color(0xFF000000),
-        backgroundAlt = Color(0xFF050505),
-        surface = Color(0xFF0A0A0A),
-        panel = Color(0xFF0D0D0D),
-        panelHigh = Color(0xFF141414),
-        border = Color(0xFF262626),
-        accent = Color(0xFFFFFFFF),
-        accentAlt = Color(0xFFB3B3B3),
-        text = Color(0xFFFFFFFF),
-        textMuted = Color(0xFFA6A6A6),
-        textFaint = Color(0xFF6E6E6E)
-    )
-
-    val silverLight = AppTheme(
-        id = "silver_light",
-        name = "Silver Light",
-        background = Color(0xFFF2F5FA),
-        backgroundAlt = Color(0xFFE9EEF6),
-        surface = Color(0xFFFFFFFF),
-        panel = Color(0xFFFFFFFF),
-        panelHigh = Color(0xFFF1F5FB),
-        border = Color(0xFFD3DDEA),
-        accent = Color(0xFF1F6FEB),
-        accentAlt = Color(0xFF6E56CF),
-        text = Color(0xFF0F172A),
-        textMuted = Color(0xFF4B5A70),
-        textFaint = Color(0xFF8492A6),
-        isLight = true
-    )
-
-    val goldEdition = AppTheme(
-        id = "gold_edition",
-        name = "Gold Edition",
-        background = Color(0xFF0D0A03),
-        backgroundAlt = Color(0xFF141006),
-        surface = Color(0xFF171204),
-        panel = Color(0xFF1D1707),
-        panelHigh = Color(0xFF26200C),
-        border = Color(0xFF4A3C14),
-        accent = Color(0xFFE7B84B),
-        accentAlt = Color(0xFFFFD98A),
-        text = Color(0xFFFFF6DD),
-        textMuted = Color(0xFFC9B98C),
-        textFaint = Color(0xFF8C7C52)
-    )
-
-    val all = listOf(
-        midnightBlue,
-        emeraldGreen,
-        crimsonRed,
-        royalPurple,
-        cyberCyan,
-        sunsetOrange,
-        graphiteDark,
-        pureBlack,
-        silverLight,
-        goldEdition
-    )
-
-    val default = cyberCyan
+    val default = pitchEmerald
 
     fun byId(id: String?): AppTheme = all.firstOrNull { it.id == id } ?: default
 }

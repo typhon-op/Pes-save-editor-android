@@ -132,6 +132,13 @@ class BudgetFormat(
         return MlBudget.Values(transfer, cap)
     }
 
+    /**
+     * True when [units] can be stored exactly: a whole word inside the accepted range. A value
+     * between two words would be silently truncated, so it must be refused before writing.
+     */
+    fun storesExactly(units: Long): Boolean =
+        units >= 0L && units <= max && units % unit == 0L
+
     /** Writes the words this game supports; false when the block is not trusted or out of range. */
     fun write(data: ByteArray, transfer: Long, salaryCap: Long): Boolean {
         if (!trusted(data)) return false

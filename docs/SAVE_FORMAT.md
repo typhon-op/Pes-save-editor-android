@@ -170,6 +170,74 @@ Measured on the two supplied Neymar saves (F1, F2). Within ±0x100 of `0x9BCBE5`
 bytes are the only differences, and 7 × 3 = 21 points are spent in F1 while F2 holds the whole
 pool. The pool byte reads 21 in both. The accepted range is 0 to 21, as in PES 2018.
 
+## Currency
+
+PES 2013 is a separate game with separate rules (EUR/USD/GBP 1.0x, JPY 100.0x); see
+[`PES2013.md`](PES2013.md). The rest of this section is PES 2017 and PES 2018 only.
+
+The save stores no currency field, in either game. The editor keeps the raw word, the "save
+units" (`word × 100`, the Euro reference) and the displayed value separate, and applies a fixed
+factor to the display only. Every factor is a ratio of whole numbers, so no floating point is
+used:
+
+```
+displayed = euroReference × numerator / denominator     (must be exact)
+units     = displayed × denominator / numerator        (must be exact, never rounded)
+word      = units / 100                                 (only a whole word can be written)
+```
+
+| Currency | Symbol | Factor | Evidence |
+| --- | --- | --- | --- |
+| Euro | € | 1.0x | PES 2017 saves show exactly the word × 100: 58,694,800 and 62,485,300. |
+| US Dollar | $ | 1.0x | Fixed factor from the specification; not yet seen in a game display. |
+| British Pound | £ | 0.7x | The supplied PES 2018 save holds 8,000,000 at `0xA3E46C` (800,000,000 units) and the game showed 560,000,000, which is 800,000,000 × 0.7 exactly. |
+| Brazilian Real | R$ | 4.0x | Fixed factor from the specification; not yet seen in a game display. |
+| Japanese Yen | ¥ | 130.0x | Fixed factor from the specification; not yet seen in a game display. |
+| Unknown | | 1 | Shown as "Unknown currency"; nothing is claimed or converted. |
+
+The factor is the game's own display rule, not a live exchange rate. The same factor applies to
+the transfer budget, the salary cap, the salary budget and the implied wage bill. The stored
+words never change when the currency changes; only an edit changes them.
+
+### How the currency is chosen
+
+Each real PES 2017 and PES 2018 payload was searched for the five codes, the symbols and the
+names "Euro", "Pound", "Dollar" and "Yen", in ASCII and in UTF-16. The only matches are a
+player named SEIGNEUR, the competition "UEFA Europa League" and random bytes. The game takes
+the currency from the console's settings, and the save does not record it. So the editor does
+not claim a detection:
+
+- **No stored choice:** Euro is shown, marked "default · the save gives no currency evidence".
+- **A user choice:** stored per game (`currency_code_pes2017`, `currency_code_pes2018`) and
+  marked "selected by you". It survives an app restart and never changes the other game.
+- **A detected currency:** only if a save ever proves one; it is labelled "detected in the
+  save" and is not stored, so it cannot later be reported as a user choice.
+
+A value the save cannot hold exactly is refused, never rounded: the currency must convert it to
+a whole number of save units, and that number must be a whole word (a multiple of 100). For GBP,
+for example, 700 pounds are 1,000 units and can be written; 7 pounds are 10 units and cannot.
+
+### Display check on the supplied save
+
+The supplied PES 2018 save shows why the old display was 800,000,000: the editor multiplied the
+word by 100 and stopped there. With GBP selected it reads 560,000,000, and an edit that asks for
+560,000,000 writes 8,000,000 back to `0xA3E46C`, byte for byte the value the save held. In PES
+2017, the same pound factor shows 58,694,800 as 41,086,360 and reads it back to the same word.
+
+### Salary budget with a currency
+
+`cap`, the salary the game shows and the new salary are all converted to save units before the
+wage arithmetic runs, and the result is converted back for display:
+
+```
+currentUnits = units(currentShown)
+newUnits     = units(newShown)
+newCapUnits  = (cap − currentUnits) + newUnits
+```
+
+A value the game cannot show exactly (for GBP, anything that is not a multiple of 7) is
+refused, never rounded.
+
 ## Edits and export
 
 - The imported bytes are copied; only `0xA3E46C..+4` and `0xA3E47C..+4` (Master League) or
@@ -177,7 +245,14 @@ pool. The pool byte reads 21 in both. The accepted range is 0 to 21, as in PES 2
 - Every other byte, including the `0x30` block, must stay identical; export is refused otherwise.
 - The payload size may not change.
 - The archive is rebuilt with every other ZIP entry byte-identical.
-- The export is re-imported and both words are read back before the file is written to Downloads.
+- The export is re-imported and both words are read back before the file is offered.
+- The user picks the destination folder with Android's Storage Access Framework. Nothing is
+  written to a fixed Downloads folder.
+- If the chosen folder already holds the same file name, the app asks: **Overwrite** or
+  **Rename**. A rename adds a counter before the extension (`PES2018_ML_Export_1.zip`), never
+  after it, so `.zip` stays last and the console still accepts the file.
+- The written file is read back and hashed, and its ZIP entries are compared with the rebuilt
+  save before the export is reported. The success text is exactly "ZIP file ready".
 
 ## Stored session
 
