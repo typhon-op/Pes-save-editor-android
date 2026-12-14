@@ -84,6 +84,7 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Session restore after process death | Implemented; restore path covered by `StorageAndSnapshotTest`, `SessionTransactionTest` and `BalSessionTest` |
 | Revert to the imported values | Implemented; the screen action is not unit-tested, but the imported payload and snapshot it returns to are |
 | Immutable original snapshot, hash-checked on every use | Verified |
+| Stored files size shown, old originals removable | Planner and file removal verified; screen card not viewed |
 | Stale or cancelled action changes nothing | Verified |
 
 ## Interface

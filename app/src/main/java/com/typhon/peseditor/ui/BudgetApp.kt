@@ -94,6 +94,8 @@ fun TyphonRoot(
                             }
                             Spacer(Modifier.height(10.dp))
                             FocusCard(state, Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                            StorageCard(state)
                         } else {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TransferCard(state, Modifier.weight(1f))
@@ -105,6 +107,8 @@ fun TyphonRoot(
                             }
                             Spacer(Modifier.height(10.dp))
                             FocusCard(state, Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                            StorageCard(state)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -518,6 +522,51 @@ private fun FocusCard(state: BudgetState, modifier: Modifier) {
             color = if (state.focusReadable) pal.textMuted else pal.textFaint
         )
     }
+}
+
+// ------------------------------------------------------------------- stored files
+
+@Composable
+private fun StorageCard(state: BudgetState) {
+    val pal = LocalPalette.current
+    GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
+        SectionHeader("Stored files", "Private copies kept by the editor", pal.textMuted)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "The editor keeps an original copy of each imported save, and the working session. " +
+                "Cleanup removes the old copies. The active save and the newest copy are always kept.",
+            style = MaterialTheme.typography.bodySmall,
+            color = pal.textMuted
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (state.storageSnapshots == 0 && state.storageBytes == 0L) {
+                "No stored files yet."
+            } else {
+                "${state.storageSnapshots} original(s) · ${sizeText(state.storageBytes)} used"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
+        state.storageNote?.let { note ->
+            Spacer(Modifier.height(4.dp))
+            Text(note, style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
+        }
+        Spacer(Modifier.height(8.dp))
+        ActionButton(
+            "Free up space",
+            { state.cleanUpStorage() },
+            accent = pal.accent,
+            compact = true,
+            enabled = !state.storageBusy
+        )
+    }
+}
+
+private fun sizeText(bytes: Long): String = when {
+    bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
+    else -> "$bytes bytes"
 }
 
 // ---------------------------------------------------------------------- bottom bar

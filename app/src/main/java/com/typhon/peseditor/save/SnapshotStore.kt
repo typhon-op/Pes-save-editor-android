@@ -85,6 +85,29 @@ class SnapshotStore(root: File) {
 
     fun totalBytes(): Long = list().sumOf { it.size }
 
+    /** What a cleanup would remove, given the snapshot the editor is using now. */
+    fun cleanupPlan(activeId: String?, keepNewest: Int = 1): CleanupPlan =
+        StorageCleanup.plan(
+            snapshots = list().map { StoredSnapshot(it.id, it.size, it.modified) },
+            activeId = activeId,
+            keepNewest = keepNewest
+        )
+
+    /**
+     * Removes the originals the plan names. Returns the bytes actually freed.
+     *
+     * The active snapshot is protected a second time by [delete], so a bad plan cannot remove it.
+     */
+    fun removeUnused(activeId: String?, keepNewest: Int = 1): Long {
+        val plan = cleanupPlan(activeId, keepNewest)
+        var freed = 0L
+        for (id in plan.remove) {
+            val size = File(dir, "$id.bin").takeIf { it.isFile }?.length() ?: 0L
+            if (delete(id, activeId)) freed += size
+        }
+        return freed
+    }
+
     /** Returns false when the id is the active one or the file is not a snapshot. */
     fun delete(id: String, activeId: String?): Boolean {
         if (id == activeId) return false

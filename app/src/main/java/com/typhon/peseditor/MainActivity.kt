@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 state.restoreSession()
+                state.refreshStorage()
                 val recovery = withContext(Dispatchers.IO) { exporter.recover() }
                 state.reportRecovery(recovery)
             }

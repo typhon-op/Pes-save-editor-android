@@ -242,6 +242,52 @@ class SessionStore(
         return if (Hashing.sha256(bytes) == hash) bytes else null
     }
 
+    /** Bytes used by the commit records and every generation directory. */
+    fun sessionBytes(): Long {
+        var total = 0L
+        for (file in listOf(current, previous)) {
+            if (file.isFile) total += file.length()
+        }
+        generationsDir.listFiles()?.forEach { directory ->
+            total += directory.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        }
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name != current.name && file.name != previous.name) {
+                total += file.length()
+            }
+        }
+        return total
+    }
+
+    /**
+     * Removes generation directories that no commit record names, plus temporary files left by
+     * an interrupted write. Returns the bytes actually freed.
+     *
+     * A generation reached through CURRENT or CURRENT.previous is never removed, so the active
+     * session and its recovery copy survive.
+     */
+    fun pruneOrphans(): Long {
+        var freed = 0L
+        val keep = HashSet<Long>()
+        readCommit(current)?.let { keep.add(it.generation) }
+        readCommit(previous)?.let { keep.add(it.generation) }
+
+        generationsDir.listFiles()?.forEach { directory ->
+            val generation = directory.name.toLongOrNull()
+            if (generation != null && generation in keep) return@forEach
+            val bytes = directory.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+            if (directory.deleteRecursively()) freed += bytes
+        }
+
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.endsWith(".tmp")) {
+                val bytes = file.length()
+                if (file.delete()) freed += bytes
+            }
+        }
+        return freed
+    }
+
     /** Removes the commit records and generations. Snapshots under `originals` are untouched. */
     fun clear() {
         current.delete()

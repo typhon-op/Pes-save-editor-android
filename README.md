@@ -120,10 +120,14 @@ in both saves; a larger value is refused rather than guessed.
   The 32-byte block at `0x30` is preserved untouched.
 - The export goes to Downloads through MediaStore with a temp file, a journal record and a
   recovery pass at the next start.
+- The **Stored files** card shows the private space in use. **Free up space** removes old
+  original copies and orphan session files. The active save and the newest original are always
+  kept, so an export can still be re-checked. Unit tests cover the cleanup planner and the file
+  removal; the screen card was not viewed on a device.
 
 ## Tests
 
-`./gradlew :app:testDebugUnitTest` — **160 tests, 0 failures, 36 skipped** on this tree.
+`./gradlew :app:testDebugUnitTest` — **213 tests, 0 failures, 36 skipped** on this tree.
 
 - `BalFocusTest` (11, new) — the two real Become a Legend saves in
   `app/src/test/resources/bal/`: detection, focus points read as 0 and 21, one-byte write, export
@@ -134,6 +138,9 @@ in both saves; a larger value is refused rather than guessed.
   unauthorized byte and archive entry preserved, imported payload and stored snapshot unchanged,
   damaged block refused.
 - `MlBudgetTest` (5) — offsets, scaling, the cap arithmetic and every refusal path.
+- `StorageCleanupTest` (9, new) — the cleanup plan keeps the active and the newest original,
+  removes older copies, never touches a name that is not a hash, ignores a repeated id, and
+  the session prune removes only orphan generations and temporary files.
 - `SessionTransactionTest` (9), `SessionCoordinatorTest` (7), `ExportJournalDurabilityTest` (7),
   `MediaExportTest` (16), `UpdateCheckerTest` (9), `StorageAndSnapshotTest` (7) — durability,
   serialisation, export journal and update integrity.

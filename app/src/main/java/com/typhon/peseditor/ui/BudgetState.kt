@@ -128,6 +128,18 @@ class BudgetState(
     var salaryNewDraft by mutableStateOf("")
     var balDraft by mutableStateOf("")
 
+    /** Bytes and counts of the private files the editor keeps. */
+    var storageSnapshotBytes by mutableStateOf(0L)
+        private set
+    var storageSessionBytes by mutableStateOf(0L)
+        private set
+    var storageSnapshots by mutableStateOf(0)
+        private set
+    var storageBusy by mutableStateOf(false)
+    var storageNote by mutableStateOf<String?>(null)
+
+    val storageBytes: Long get() = storageSnapshotBytes + storageSessionBytes
+
     var busy by mutableStateOf<String?>(null)
     var banner by mutableStateOf<String?>(null)
     var lastError by mutableStateOf<String?>(null)
@@ -390,6 +402,7 @@ class BudgetState(
         if (store == null || snapshot == null) {
             // No persistent session is available, so the edit lives in memory for this process.
             publish()
+            refreshStorage()
             return
         }
         // The new record replaces any earlier one, so a stale Master League session is never
@@ -422,6 +435,7 @@ class BudgetState(
                     "It will be checked at the next start."
             }
         }
+        refreshStorage()
     }
 
     /**
@@ -935,6 +949,53 @@ class BudgetState(
         val values = original ?: return null
         val shown = parse(salaryCurrentDraft) ?: return null
         return budget.wages(values.salaryCap, shown)
+    }
+
+    /** Reads the size of the private originals and session files. */
+    fun refreshStorage() {
+        scope.launch {
+            val snapshotBytes = withContext(Dispatchers.IO) { snapshots?.totalBytes() ?: 0L }
+            val snapshotCount = withContext(Dispatchers.IO) { snapshots?.list()?.size ?: 0 }
+            val sessionBytes = withContext(Dispatchers.IO) { sessions?.sessionBytes() ?: 0L }
+            storageSnapshotBytes = snapshotBytes
+            storageSnapshots = snapshotCount
+            storageSessionBytes = sessionBytes
+        }
+    }
+
+    /**
+     * Removes old originals and orphan session files. The active snapshot and the newest one are
+     * kept, so an export can always still be re-checked.
+     */
+    fun cleanUpStorage() {
+        if (storageBusy) return
+        scope.launch {
+            storageBusy = true
+            try {
+                val active = snapshotId
+                val freed = withContext(Dispatchers.IO) {
+                    val snapshotsFreed = snapshots?.removeUnused(active, keepNewest = 1) ?: 0L
+                    val sessionsFreed = sessions?.pruneOrphans() ?: 0L
+                    snapshotsFreed + sessionsFreed
+                }
+                storageNote = if (freed > 0) {
+                    "Cleaned up ${formatBytes(freed)} of stored files."
+                } else {
+                    "Nothing to clean up. The active save and the newest copy are kept."
+                }
+                refreshStorage()
+            } catch (e: Exception) {
+                lastError = "The stored files could not be cleaned up: ${e.message}"
+            } finally {
+                storageBusy = false
+            }
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
+        bytes >= 1_024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1_024.0)
+        else -> "$bytes bytes"
     }
 
     fun checkUpdates() {
