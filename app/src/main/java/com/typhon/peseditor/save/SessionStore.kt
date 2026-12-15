@@ -29,6 +29,32 @@ import java.io.File
  * [Outcome.Unconfirmed]. A failure before that point throws and leaves the previous commit in
  * charge.
  */
+/**
+ * One career inside a schema 4 batch session. Each career has at most one working copy,
+ * `session/generations/<n>/career-<index>.bin`, where `<index>` is its position in
+ * [SessionStore.Session.careers].
+ */
+data class CareerSession(
+    /** Stable slot identity, for example `PES2018:MASTER_LEAGUE:ML00000000`. */
+    val slotId: String,
+    /** Game name: `PES2017` or `PES2018`. Chooses the read-back format of the working copy. */
+    val game: String,
+    /** `MASTER_LEAGUE` or `BECOME_A_LEGEND`. */
+    val mode: String,
+    /** Package payload path inside the imported archive. */
+    val packagePath: String,
+    val payloadSize: Long,
+    val originalTransfer: Long = 0L,
+    val originalSalaryCap: Long = 0L,
+    val originalFocus: Int? = null,
+    val selected: Boolean = true,
+    val applied: Boolean = false,
+    val transfer: Long = 0L,
+    val salaryCap: Long = 0L,
+    val focusApplied: Int? = null,
+    val workingSha256: String? = null
+)
+
 class SessionStore(
     root: File,
     private val sync: FileSyncEngine = FileSync
@@ -56,7 +82,12 @@ class SessionStore(
         /** Size of the Become a Legend payload. */
         val focusPayloadSize: Long = 0L,
         /** Digest of the Become a Legend working copy, null when there is none. */
-        val focusWorkingSha256: String? = null
+        val focusWorkingSha256: String? = null,
+        /**
+         * Schema 4: every career of a batch session, each with its own working copy.
+         * Empty for schema 2 and 3 records, which keep their single-package fields.
+         */
+        val careers: List<CareerSession> = emptyList()
     )
 
     sealed interface Load {
@@ -88,7 +119,11 @@ class SessionStore(
     private companion object {
         const val WORKING = "working.bin"
         const val FOCUS_WORKING = "focus-working.bin"
+        const val MAX_CAREERS = 4096
     }
+
+    /** Name of the working copy of the career at [index] in a schema 4 generation. */
+    fun careerWorkingName(index: Int): String = "career-$index.bin"
     private val previous = File(dir, "CURRENT.previous")
 
     val snapshotStore = SnapshotStore(root)
@@ -151,7 +186,82 @@ class SessionStore(
             writeWorking(generation, bytes, hash, workingName = FOCUS_WORKING)
         }
 
-        val text = encode(generation, session)
+        return publishRecord(generation, session, encode(generation, session))
+    }
+
+    /**
+     * Writes every working copy of a schema 4 batch session and commits the record.
+     *
+     * All-or-nothing: every applied career is checked (size, hash and value read-back) and its
+     * working copy is written before the record is replaced. A failure at any step throws
+     * [SaveException] and leaves the previous commit in charge.
+     */
+    fun commitBatch(
+        generation: Long,
+        session: Session,
+        working: Map<String, ByteArray>
+    ): Outcome {
+        require(generation > 0) { "generation must be positive" }
+        require(session.sourceSha256.length == 64) { "session has no valid source hash" }
+        if (session.careers.isEmpty()) {
+            throw SaveException("A batch session needs at least one career. Nothing was committed.")
+        }
+        val ids = HashSet<String>()
+        for (career in session.careers) {
+            if (career.slotId.isBlank()) {
+                throw SaveException("A career has no slot ID. Nothing was committed.")
+            }
+            if (!ids.add(career.slotId)) {
+                throw SaveException(
+                    "The career ${career.slotId} appears twice. Nothing was committed."
+                )
+            }
+            if (career.applied != (career.workingSha256 != null)) {
+                throw SaveException(
+                    "The career ${career.slotId} has an incomplete record. Nothing was committed."
+                )
+            }
+        }
+        for (key in working.keys) {
+            if (session.careers.none { it.slotId == key && it.applied }) {
+                throw SaveException(
+                    "A working copy was given for a career that is not applied ($key). " +
+                        "Nothing was committed."
+                )
+            }
+        }
+        for ((index, career) in session.careers.withIndex()) {
+            if (!career.applied) continue
+            val bytes = working[career.slotId]
+                ?: throw SaveException(
+                    "The working copy of ${career.slotId} is missing. Nothing was committed."
+                )
+            if (bytes.size.toLong() != career.payloadSize) {
+                throw SaveException(
+                    "The working copy of ${career.slotId} has a different size. Nothing was committed."
+                )
+            }
+            val hash = Hashing.sha256(bytes)
+            if (hash != career.workingSha256) {
+                throw SaveException(
+                    "The working copy of ${career.slotId} does not match its hash. " +
+                        "Nothing was committed."
+                )
+            }
+            val problem = careerValueProblem(career, bytes)
+            if (problem != null) {
+                throw SaveException(
+                    "The working copy of ${career.slotId} did not read back: $problem. " +
+                        "Nothing was committed."
+                )
+            }
+            writeWorking(generation, bytes, hash, careerWorkingName(index))
+        }
+        return publishRecord(generation, session, encodeBatch(generation, session))
+    }
+
+    /** Writes and replaces CURRENT with [text], then syncs the session directory. */
+    private fun publishRecord(generation: Long, session: Session, text: String): Outcome {
         val tmp = File(dir, "CURRENT.$generation.tmp")
         sync.writeDurable(tmp, text.toByteArray(Charsets.UTF_8))
         val readBack = readCommit(tmp)
@@ -234,6 +344,10 @@ class SessionStore(
     /** Bytes of the Become a Legend working copy, or null when damaged or absent. */
     fun loadFocusWorking(generation: Long, hash: String): ByteArray? =
         loadWorkingFile(generation, hash, FOCUS_WORKING)
+
+    /** Bytes of the schema 4 working copy at [index], or null when damaged or absent. */
+    fun loadCareerWorking(generation: Long, index: Int, hash: String): ByteArray? =
+        loadWorkingFile(generation, hash, careerWorkingName(index))
 
     private fun loadWorkingFile(generation: Long, hash: String, workingName: String): ByteArray? {
         val file = workingFile(generation, workingName)
@@ -341,6 +455,9 @@ class SessionStore(
                 return "The stored original is damaged. Import the save again."
             SnapshotStore.Status.OK -> Unit
         }
+        if (session.careers.isNotEmpty()) {
+            return validateCareers(commit, session)
+        }
         if (session.applied) {
             val expected = session.workingSha256
                 ?: return "The session has no working-copy hash."
@@ -386,6 +503,86 @@ class SessionStore(
         return null
     }
 
+    private fun validateCareers(commit: Commit, session: Session): String? {
+        val ids = HashSet<String>()
+        for ((index, career) in session.careers.withIndex()) {
+            if (career.slotId.isBlank()) return "The session holds a career without a slot ID."
+            if (!ids.add(career.slotId)) {
+                return "The session holds the career ${career.slotId} twice."
+            }
+            if (careerGame(career) == null) {
+                return "The session holds a career of an unknown game (${career.game})."
+            }
+            if (!isCareerMode(career.mode)) {
+                return "The session holds a career of an unknown mode (${career.mode})."
+            }
+            if (career.applied != (career.workingSha256 != null)) {
+                return "The career ${career.slotId} has an incomplete record."
+            }
+            if (!career.applied) continue
+            if (career.payloadSize <= 0) {
+                return "The career ${career.slotId} has no valid payload size."
+            }
+            val expected = career.workingSha256!!
+            val file = workingFile(commit.generation, careerWorkingName(index))
+            if (!file.isFile) {
+                return "The working copy of ${career.slotId} is missing. Revert to the original."
+            }
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+                ?: return "The working copy of ${career.slotId} is unreadable. Revert to the original."
+            if (bytes.size.toLong() != career.payloadSize) {
+                return "The working copy of ${career.slotId} has a different size. Revert to the original."
+            }
+            if (Hashing.sha256(bytes) != expected) {
+                return "The working copy of ${career.slotId} is damaged. Revert to the original."
+            }
+            val problem = careerValueProblem(career, bytes)
+            if (problem != null) {
+                return "The working copy of ${career.slotId} did not verify: $problem. " +
+                    "Revert to the original."
+            }
+        }
+        return null
+    }
+
+    private fun careerGame(career: CareerSession): PesGame? =
+        PesGame.entries.firstOrNull { it.name == career.game }
+
+    private fun isCareerMode(mode: String): Boolean =
+        mode == NativeSaveType.MASTER_LEAGUE.name || mode == NativeSaveType.BECOME_A_LEGEND.name
+
+    /** Value read-back check of one career working copy; null when it agrees with the record. */
+    private fun careerValueProblem(career: CareerSession, bytes: ByteArray): String? {
+        val game = careerGame(career) ?: return "unknown game ${career.game}"
+        return when (career.mode) {
+            NativeSaveType.MASTER_LEAGUE.name -> {
+                if (career.focusApplied != null) {
+                    return "a Master League career carries a focus points value"
+                }
+                val values = MlBudget.forGame(game).read(bytes)
+                    ?: return "the budget block was not recognised"
+                if (values.transfer != career.transfer) {
+                    return "the transfer budget reads ${values.transfer}, expected ${career.transfer}"
+                }
+                if (values.salaryCap != career.salaryCap) {
+                    return "the salary cap reads ${values.salaryCap}, expected ${career.salaryCap}"
+                }
+                null
+            }
+            NativeSaveType.BECOME_A_LEGEND.name -> {
+                val wanted = career.focusApplied ?: return "no focus points value was recorded"
+                if (wanted !in 0..0xFF) return "the focus points value is out of range"
+                val values = BalFocus.forGame(game).read(bytes)
+                    ?: return "the focus points block was not recognised"
+                if (values.focusPoints != wanted) {
+                    return "the focus points read ${values.focusPoints}, expected $wanted"
+                }
+                null
+            }
+            else -> "unsupported career mode ${career.mode}"
+        }
+    }
+
     /** Retains only the committed generation and the previous committed generation. */
     private fun cleanup(currentGeneration: Long) {
         val keep = HashSet<Long>()
@@ -408,10 +605,55 @@ class SessionStore(
         if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return null
         val map = parseFlat(text) ?: return null
         // Schema 2 records hold a Master League package only. Schema 3 adds the optional
-        // Become a Legend fields. Both load; new records are written as schema 3.
-        if (map["schema"] != "2" && map["schema"] != "3") return null
+        // Become a Legend fields. Schema 4 holds a list of careers, each with its own working
+        // copy. All three load; batch sessions are written as schema 4.
+        val schema = map["schema"]
+        if (schema != "2" && schema != "3" && schema != "4") return null
         val generation = map["generation"]?.toLongOrNull() ?: return null
         if (generation <= 0) return null
+        if (schema == "4") {
+            val count = map["careerCount"]?.toIntOrNull() ?: return null
+            if (count <= 0 || count > MAX_CAREERS) return null
+            val careers = ArrayList<CareerSession>(count)
+            for (index in 0 until count) {
+                val prefix = "career.$index."
+                val career = runCatching {
+                    CareerSession(
+                        slotId = map[prefix + "slotId"] ?: return null,
+                        game = map[prefix + "game"] ?: return null,
+                        mode = map[prefix + "mode"] ?: return null,
+                        packagePath = map[prefix + "packagePath"] ?: "",
+                        payloadSize = map[prefix + "payloadSize"]?.toLongOrNull() ?: return null,
+                        originalTransfer = map[prefix + "originalTransfer"]?.toLongOrNull() ?: 0L,
+                        originalSalaryCap = map[prefix + "originalSalaryCap"]?.toLongOrNull() ?: 0L,
+                        originalFocus = map[prefix + "originalFocus"]?.toIntOrNull(),
+                        selected = map[prefix + "selected"]?.toBoolean() ?: true,
+                        applied = map[prefix + "applied"]?.toBoolean() ?: false,
+                        transfer = map[prefix + "transfer"]?.toLongOrNull() ?: 0L,
+                        salaryCap = map[prefix + "salaryCap"]?.toLongOrNull() ?: 0L,
+                        focusApplied = map[prefix + "focusApplied"]?.toIntOrNull(),
+                        workingSha256 = map[prefix + "workingSha256"]
+                    )
+                }.getOrNull() ?: return null
+                careers.add(career)
+            }
+            val session = Session(
+                sourceSha256 = map["sourceSha256"] ?: return null,
+                sourceSize = map["sourceSize"]?.toLongOrNull() ?: return null,
+                sourceName = map["sourceName"] ?: "",
+                sourceUri = map["sourceUri"],
+                archive = map["archive"]?.toBoolean() ?: false,
+                packagePath = "",
+                payloadSize = 0L,
+                transfer = 0L,
+                salaryCap = 0L,
+                workingSha256 = null,
+                applied = false,
+                updatedAt = map["updatedAt"]?.toLongOrNull() ?: 0L,
+                careers = careers
+            )
+            return Commit(generation, session)
+        }
         val session = runCatching {
             Session(
                 sourceSha256 = map["sourceSha256"] ?: return null,
@@ -434,6 +676,38 @@ class SessionStore(
             )
         }.getOrNull() ?: return null
         return Commit(generation, session)
+    }
+
+    private fun encodeBatch(generation: Long, s: Session): String = buildString {
+        append("{\"schema\":4")
+        append(",\"generation\":").append(generation)
+        append(",\"sourceSha256\":\"").append(esc(s.sourceSha256)).append('"')
+        append(",\"sourceSize\":").append(s.sourceSize)
+        append(",\"sourceName\":\"").append(esc(s.sourceName)).append('"')
+        append(",\"sourceUri\":").append(s.sourceUri?.let { "\"${esc(it)}\"" } ?: "null")
+        append(",\"archive\":").append(s.archive)
+        append(",\"updatedAt\":").append(s.updatedAt)
+        append(",\"careerCount\":").append(s.careers.size)
+        for ((index, c) in s.careers.withIndex()) {
+            val p = "career.$index."
+            append(",\"${p}slotId\":\"").append(esc(c.slotId)).append('"')
+            append(",\"${p}game\":\"").append(esc(c.game)).append('"')
+            append(",\"${p}mode\":\"").append(esc(c.mode)).append('"')
+            append(",\"${p}packagePath\":\"").append(esc(c.packagePath)).append('"')
+            append(",\"${p}payloadSize\":").append(c.payloadSize)
+            append(",\"${p}originalTransfer\":").append(c.originalTransfer)
+            append(",\"${p}originalSalaryCap\":").append(c.originalSalaryCap)
+            append(",\"${p}originalFocus\":").append(c.originalFocus ?: "null")
+            append(",\"${p}selected\":").append(c.selected)
+            append(",\"${p}applied\":").append(c.applied)
+            append(",\"${p}transfer\":").append(c.transfer)
+            append(",\"${p}salaryCap\":").append(c.salaryCap)
+            append(",\"${p}focusApplied\":").append(c.focusApplied ?: "null")
+            append(",\"${p}workingSha256\":").append(
+                c.workingSha256?.let { "\"${esc(it)}\"" } ?: "null"
+            )
+        }
+        append('}')
     }
 
     private fun encode(generation: Long, s: Session): String = buildString {

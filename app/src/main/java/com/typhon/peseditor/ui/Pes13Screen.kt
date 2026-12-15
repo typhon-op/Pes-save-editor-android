@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.typhon.peseditor.pes13.Pes13Attributes
 import com.typhon.peseditor.pes13.Pes13Format
+import com.typhon.peseditor.pes13.Pes13Kind
 import com.typhon.peseditor.pes13.Pes13Layout
 import com.typhon.peseditor.save.Pes13Currency
 
@@ -61,22 +62,21 @@ fun Pes13Content(
     Spacer(Modifier.height(10.dp))
     CurrencyCard13(state)
     if (state.lastError == null && state.layout == null) {
-        Spacer(Modifier.height(10.dp))
-        TechnicalNotesCard(NOTES_13, accent = LocalPalette.current.accentAlt)
         return
     }
     Spacer(Modifier.height(10.dp))
+    Pes13CareerManagerCard(state)
+    Spacer(Modifier.height(10.dp))
     FilesCard(state.layout)
-    Spacer(Modifier.height(10.dp))
-    MasterLeagueCard(state)
-    Spacer(Modifier.height(10.dp))
-    LegendCard(state)
+    val active = state.activeSave
+    if (active != null) {
+        Spacer(Modifier.height(10.dp))
+        if (active.kind == Pes13Kind.MASTER_LEAGUE) MasterLeagueCard(state) else LegendCard(state)
+    }
     if (state.exportResult != null || state.exportNote != null) {
         Spacer(Modifier.height(10.dp))
         ExportCard13(state)
     }
-    Spacer(Modifier.height(10.dp))
-    TechnicalNotesCard(NOTES_13, accent = LocalPalette.current.accentAlt)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -236,13 +236,14 @@ private fun shownText(state: Pes13State, reference: Long?): String {
 @Composable
 private fun MasterLeagueCard(state: Pes13State) {
     val pal = LocalPalette.current
-    val save = state.mlSave
+    val save = state.activeSave?.takeIf { it.kind == Pes13Kind.MASTER_LEAGUE }
     if (save == null) {
         GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
-            SectionHeader("Master League", "No Master League save in this folder", pal.textMuted, icon = FootballIcon.PITCH)
+            SectionHeader("Master League", "Select a Master League career", pal.textMuted, icon = FootballIcon.PITCH)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Import a KONAMI folder that holds ML01.bin to edit the Master League values.",
+                "Import a KONAMI folder that holds ML01.bin or ML02.bin, then select the career " +
+                    "in the Career Manager.",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.textMuted
             )
@@ -307,16 +308,17 @@ private fun MasterLeagueCard(state: Pes13State) {
 @Composable
 private fun LegendCard(state: Pes13State) {
     val pal = LocalPalette.current
-    val save = state.balSave
+    val save = state.activeSave?.takeIf { it.kind == Pes13Kind.BECOME_A_LEGEND }
     if (save == null) {
         GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
             SectionHeader(
-                "Become a Legend", "No Become a Legend save in this folder",
+                "Become a Legend", "Select a Become a Legend career",
                 pal.textMuted, icon = FootballIcon.TRANSFER
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "Import a KONAMI folder that holds BL01.bin to edit the player values.",
+                "Import a KONAMI folder that holds BL01.bin or BL02.bin, then select the career " +
+                    "in the Career Manager.",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.textMuted
             )
@@ -413,28 +415,6 @@ private fun ExportCard13(state: Pes13State) {
     }
 }
 
-/** Every verification detail of the PES 2013 workspace, kept in one collapsed accordion. */
-private const val NOTES_13 =
-    "Save layout: magic 00 00 73 F5, type byte at 0x308, declared body size at 0x30C, body " +
-        "CRC-16/CCITT at 0x304 and header CRC at 0x306. The body and the header are XORed with " +
-        "an LCG keystream seeded from those CRCs. On the supplied ML01.bin, BL01.bin, EDIT.bin " +
-        "and OPTION.bin, decrypt then encrypt returns the exact original bytes, and an edited " +
-        "save differs from the original only in the edited field and the two CRC words.\n\n" +
-        "Become a Legend abilities: 23 values in a 26-byte record at 0x3402, kept in sync across " +
-        "every exact copy (0x3402, 0x342E, 0x56E2, 0x570E and 0x88193A in the supplied BL01.bin). " +
-        "Bit 7 of each byte is a position flag and is never changed. The same 26-byte layout " +
-        "appears in EDIT.bin player records at +0x7A with stride 0xE4.\n\n" +
-        "Master League club value: one signed 64-bit word at 0x1B7904, in stored units of 1/100. " +
-        "The Master League player money table (1500 records of 72 bytes at 0x7207C4, stored = " +
-        "game value x 100) is still parsed and verified, but it is no longer offered for editing.\n\n" +
-        "Currency: a display rule chosen in this workspace, not a field of the save. PES 2013 " +
-        "uses EUR 1.0x, USD 1.0x, GBP 1.0x and JPY 100.0x.\n\n" +
-        "Export: the complete folder is written, read back and imported again. Every file that " +
-        "was not edited must keep its exact bytes. No edited save was loaded in the PES 2013 " +
-        "Android port for this build, so in-game acceptance is not claimed. The focus points, " +
-        "contracts, wages and growth type are not offered: the supplied files do not prove their " +
-        "offsets, and a guessed offset would damage the career."
-
 /** The bottom action dock of the PES 2013 workspace. */
 @Composable
 fun Pes13BottomBar(state: Pes13State) {
@@ -474,7 +454,7 @@ fun Pes13BottomBar(state: Pes13State) {
                     icon = FootballIcon.UNDO
                 )
                 ActionButton(
-                    "Revert",
+                    "Revert all",
                     { state.revertAll() },
                     accent = pal.textMuted,
                     enabled = state.isLoaded && state.hasUnsaved,

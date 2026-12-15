@@ -36,7 +36,9 @@ class NativePackage(
     val displayName: String,
     val backupCopy: Boolean,
     val nested: Boolean,
-    val infBytes: ByteArray? = null
+    val infBytes: ByteArray? = null,
+    /** Stable slot of this package: its folder name, or its file name for a bare save. */
+    val slot: String = ""
 ) {
     val saveType: NativeSaveType get() = save.saveType
     val game: GameProfile? get() = save.game
@@ -251,7 +253,8 @@ object SaveImporter {
                 description = "",
                 displayName = fileName,
                 backupCopy = false,
-                nested = false
+                nested = false,
+                slot = fileName
             )
             diagnostics.add(
                 ImportDiagnostic(fileName, bytes.size.toLong(), DiagnosticStatus.ACCEPTED, pkg.label())
@@ -293,6 +296,27 @@ object SaveImporter {
         val files = entries.filter { !it.directory }
         if (files.isEmpty()) {
             throw ImportFailure("The archive holds only folders, with no save data inside.", diagnostics)
+        }
+
+        // Option A: a ZIP that holds another ZIP (for example "Two saves.zip" with an inner
+        // "Pes 2017.zip") cannot be edited safely, because the inner archive would be copied
+        // back unchanged while the export looks successful. Refuse it with a clear reason.
+        val nestedZip = files.firstOrNull { isZip(it.bytes) }
+        if (nestedZip != null) {
+            diagnostics.add(
+                ImportDiagnostic(
+                    nestedZip.name,
+                    nestedZip.bytes.size.toLong(),
+                    DiagnosticStatus.REJECTED,
+                    "nested ZIP archive: import the inner PES 2017 or PES 2018 ZIP directly"
+                )
+            )
+            throw ImportFailure(
+                "This archive holds another ZIP file (${nestedZip.name}). Nested archives are " +
+                    "not supported. Extract it first, then import the inner PES 2017.zip or " +
+                    "PES 2018.zip directly.",
+                diagnostics
+            )
         }
 
         val collector = Collector(diagnostics)
@@ -433,10 +457,20 @@ object SaveImporter {
     ): NativePackage {
         val folder = if (entry.name.contains('/')) entry.name.substringBeforeLast('/') + "/" else ""
         val xcontent = files.firstOrNull { it.name == folder + ".xcontent" }
+        // PES 2018 stores the readable name in a sibling ".title" file next to the package
+        // folder (content/00000001/ML00000000.title). Read it when it is there and valid.
+        val titleFile = if (folder.isNotBlank()) {
+            files.firstOrNull { it.name == folder.trimEnd('/') + ".title" }
+        } else null
         val inf = files.firstOrNull { it.name == folder + "data.inf" }
         val title = inf?.let { readInfTitle(it.bytes) } ?: save.header.type.label
         val description = inf?.let { readInfDescription(it.bytes) } ?: ""
-        val display = xcontent?.let { readXcontentName(it.bytes) }.orEmpty()
+        val slot = folder.trimEnd('/').substringAfterLast('/').ifBlank {
+            entry.name.substringAfterLast('/').substringBeforeLast('.').ifBlank { "save" }
+        }
+        val named = xcontent?.let { readXcontentName(it.bytes) }.orEmpty()
+            .ifBlank { titleFile?.let { readTitleName(it.bytes) }.orEmpty() }
+        val display = named.ifBlank { slot }
         return NativePackage(
             dataPath = entry.name,
             folder = if (folder.isBlank()) "" else folder,
@@ -447,7 +481,8 @@ object SaveImporter {
             displayName = display,
             backupCopy = folder.contains(".bak") || entry.name.contains(".bak/"),
             nested = nested,
-            infBytes = inf?.bytes
+            infBytes = inf?.bytes,
+            slot = slot
         )
     }
 
@@ -462,9 +497,29 @@ object SaveImporter {
         if (bytes.size < 16) return ""
         val start = 8
         val length = minOf(84, bytes.size - start)
-        return runCatching {
+        val name = runCatching {
             String(bytes, start, length, Charsets.UTF_16BE).substringBefore('\u0000').trim()
         }.getOrDefault("")
+        return name.takeIf { isReadableName(it) }.orEmpty()
+    }
+
+    /**
+     * Reads a PES 2018 sibling ".title" file. It is UTF-16BE text padded with zero bytes.
+     * Any odd size, NUL-filled or non-printable content is treated as unavailable, so the
+     * caller falls back to the stable slot ID instead of showing a broken name.
+     */
+    private fun readTitleName(bytes: ByteArray): String {
+        if (bytes.size < 2 || bytes.size % 2 != 0) return ""
+        val usable = bytes.copyOf(minOf(bytes.size, 512))
+        val name = runCatching {
+            String(usable, Charsets.UTF_16BE).substringBefore('\u0000').trim()
+        }.getOrDefault("")
+        return name.takeIf { isReadableName(it) }.orEmpty()
+    }
+
+    private fun isReadableName(value: String): Boolean {
+        if (value.isBlank() || value.length > 64) return false
+        return value.all { it == ' ' || it == '-' || it == '.' || it == '\'' || it.isLetterOrDigit() }
     }
 
     private fun cString(bytes: ByteArray, offset: Int, max: Int): String {

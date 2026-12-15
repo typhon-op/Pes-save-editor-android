@@ -176,13 +176,45 @@ class NativeImportTest {
     }
 
     @Test
-    fun `nested zip inside a zip is inspected`() {
+    fun `nested zip inside a zip is refused with a clear reason`() {
+        // Option A: a nested archive is never edited. The user must import the inner ZIP
+        // directly, so the export can never look successful while the inner file is unchanged.
         val inner = backupZip()
         val outer = zip("backup.zip" to inner, "notes.txt" to "hi".toByteArray())
-        val outcome = SaveImporter.import(outer, "outer.zip")
-        val backup = (outcome as ImportOutcome.Native).backup
-        assertEquals(1, backup.packages.size)
-        assertTrue(backup.packages[0].nested)
+        val failure = runCatching { SaveImporter.import(outer, "outer.zip") }.exceptionOrNull()
+        assertTrue("expected ImportFailure, got $failure", failure is ImportFailure)
+        val message = failure!!.message!!
+        assertTrue(message, message.contains("backup.zip"))
+        assertTrue(message, message.contains("Nested archives are not supported"))
+        assertTrue(message, message.contains("directly"))
+        val report = (failure as ImportFailure).report
+        assertTrue(report.any { it.status.name == "REJECTED" && it.detail.contains("nested") })
+    }
+
+    @Test
+    fun `sibling title file names a package and a missing title falls back to the slot`() {
+        val title = ByteArray(256)
+        val text = "Become a Legend 02".toByteArray(Charsets.UTF_16BE)
+        System.arraycopy(text, 0, title, 0, text.size)
+        val withTitle = zip(
+            "content/00000001/BL00000002/data.bin" to nativeSave(type = 11),
+            "content/00000001/BL00000002.title" to title
+        )
+        val backup = (SaveImporter.import(withTitle, "with-title.zip") as ImportOutcome.Native).backup
+        val pkg = backup.primary()
+        assertEquals("BL00000002", pkg.slot)
+        assertEquals("Become a Legend 02", pkg.displayName)
+
+        val missing = zip("content/00000001/BL00000002/data.bin" to nativeSave(type = 11))
+        val noTitle = (SaveImporter.import(missing, "no-title.zip") as ImportOutcome.Native).backup
+        assertEquals("BL00000002", noTitle.primary().displayName)
+
+        val broken = zip(
+            "content/00000001/BL00000002/data.bin" to nativeSave(type = 11),
+            "content/00000001/BL00000002.title" to ByteArray(16) { 0xFF.toByte() }
+        )
+        val badTitle = (SaveImporter.import(broken, "bad-title.zip") as ImportOutcome.Native).backup
+        assertEquals("BL00000002", badTitle.primary().displayName)
     }
 
     @Test

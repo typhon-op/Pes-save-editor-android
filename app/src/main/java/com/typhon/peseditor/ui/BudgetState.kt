@@ -16,16 +16,20 @@ import com.typhon.peseditor.export.SafExport
 import com.typhon.peseditor.save.BalFocus
 import com.typhon.peseditor.save.BalSession
 import com.typhon.peseditor.save.BudgetFormat
+import com.typhon.peseditor.save.CareerCatalog
+import com.typhon.peseditor.save.CareerRef
+import com.typhon.peseditor.save.CareerSession
 import com.typhon.peseditor.save.Currency
 import com.typhon.peseditor.save.ExportCheck
 import com.typhon.peseditor.save.ExportExpectation
 import com.typhon.peseditor.save.FocusFormat
-import com.typhon.peseditor.save.PesGame
+import com.typhon.peseditor.save.ImportFailure
 import com.typhon.peseditor.save.ImportOutcome
 import com.typhon.peseditor.save.MlBudget
 import com.typhon.peseditor.save.NativeBackup
 import com.typhon.peseditor.save.NativePackage
 import com.typhon.peseditor.save.NativeSaveType
+import com.typhon.peseditor.save.PesGame
 import com.typhon.peseditor.save.SaveImporter
 import com.typhon.peseditor.save.SaveStore
 import com.typhon.peseditor.save.SessionCoordinator
@@ -33,6 +37,7 @@ import com.typhon.peseditor.save.SessionStore
 import com.typhon.peseditor.save.SnapshotStore
 import com.typhon.peseditor.save.StaleOperationException
 import com.typhon.peseditor.save.StoragePlan
+import com.typhon.peseditor.save.modeLabelOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,16 +47,83 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * One imported PES 2018 save: the Master League budgets, the Become a Legend focus points and
- * the theme.
+ * One active career inside the loaded backup with its own selection, drafts and applied copy.
  *
- * The transfer budget is stored directly. The salary budget is not: the game shows the salary
- * cap minus the squad's wages, so the app asks for the value the game shows now and writes the
- * cap that makes the new value appear. Applying edits only changes an in-memory working copy;
- * export is a separate action.
+ * Selection and identity never use [displayName]: two slots can carry the same name. [id] is
+ * the stable slot ID (`PES2018:MASTER_LEAGUE:ML00000000`).
+ */
+class CareerState internal constructor(
+    val id: String,
+    val game: PesGame,
+    val mode: NativeSaveType,
+    val slot: String,
+    val displayName: String,
+    val club: String,
+    val pkg: NativePackage,
+    val backup: NativeBackup,
+    val originalValues: MlBudget.Values?,
+    val originalFocus: Int?,
+    val allocatedFocus: Int?
+) {
+    val isMasterLeague: Boolean get() = mode == NativeSaveType.MASTER_LEAGUE
+    val modeLabel: String get() = modeLabelOf(mode)
+
+    /** Checkbox state: only selected careers are changed by SAVE CHANGES. */
+    var selected by mutableStateOf(true)
+
+    /** Drafts of this career only. */
+    var transferDraft by mutableStateOf("")
+    var salaryCurrentDraft by mutableStateOf("")
+    var salaryNewDraft by mutableStateOf("")
+    var focusDraft by mutableStateOf("")
+
+    /** Applied working copy of this career, or null until SAVE CHANGES writes one. */
+    var working by mutableStateOf<ByteArray?>(null)
+        private set
+    var appliedValues by mutableStateOf<MlBudget.Values?>(null)
+        private set
+    var appliedFocus by mutableStateOf<Int?>(null)
+        private set
+
+    /** Validation error of this career from the last SAVE CHANGES attempt. */
+    var error by mutableStateOf<String?>(null)
+
+    val applied: Boolean get() = working != null
+
+    internal fun publishApplied(payload: ByteArray?, values: MlBudget.Values?, focus: Int?) {
+        working = payload
+        appliedValues = values
+        appliedFocus = focus
+        error = null
+    }
+
+    internal fun resetDraftsToOriginal() {
+        if (isMasterLeague) {
+            transferDraft = originalValues?.transfer?.toString().orEmpty()
+            salaryCurrentDraft = ""
+            salaryNewDraft = ""
+        } else {
+            focusDraft = originalFocus?.toString().orEmpty()
+        }
+    }
+}
+
+/** One row of the pending-changes review: what will change in a selected career. */
+data class CareerReview(
+    val id: String,
+    val displayName: String,
+    val slot: String,
+    val modeLabel: String,
+    val summary: String,
+    val valid: Boolean
+)
+
+/**
+ * The native-port workspace for PES 2017 and PES 2018: every active Master League and Become a
+ * Legend career of the imported backup, each with its own drafts and applied working copy.
  *
- * A backup can hold a Master League package, a Become a Legend package or both. Each edited
- * package becomes its own working copy and export replaces them all in one archive.
+ * Budget offsets and focus offsets come from [MlBudget] and [BalFocus] unchanged. The state only
+ * adds per-career discovery, selection, drafts, batch save and combined export.
  */
 class BudgetState(
     private val store: SaveStore,
@@ -84,26 +156,11 @@ class BudgetState(
     /** Largest focus-points value the selected game's verified pool allows. */
     val focusMax: Int get() = focusFormat.max
 
-    /**
-     * The per-game memory of the user's currency choice. Each game has its own key, so the two
-     * workspaces keep separate choices across app restarts.
-     */
     private val currencies = GameCurrencyBook(currencyStorage)
 
-    /**
-     * The currency the game shows this save in. The stored words never change meaning: the raw
-     * save units stay as they are, and the currency only converts between them and what the game
-     * displays. The reference is the Euro, so `displayed = Euro value × multiplier`.
-     *
-     * EUR (1.0x) was verified on PES 2017, where the game showed exactly the word × 100, and GBP
-     * (0.7x) on the supplied PES 2018 save, where a stored word of 8,000,000 (800,000,000 units)
-     * is shown as 560,000,000. USD, BRL and JPY use the specified fixed factors; no supplied save
-     * has shown them in a game yet.
-     */
     var currency by mutableStateOf(Currency.EUR)
         private set
 
-    /** How [currency] was chosen. The screen always says which of the three it is. */
     var currencySource by mutableStateOf(CurrencySource.DEFAULT)
         private set
 
@@ -122,10 +179,7 @@ class BudgetState(
     /** What the game displays for a value in save units. Exact; an inexact value is an error. */
     fun shown(units: Long): Long = currency.display(units)
 
-    /**
-     * What the game displays, or null when this currency cannot show the value exactly. The screen
-     * uses this so an inexact value is stated, never rounded and never a crash.
-     */
+    /** What the game displays, or null when this currency cannot show the value exactly. */
     fun shownOrNull(units: Long): Long? = currency.displayOrNull(units)
 
     /** Largest value the game can display, in displayed currency. */
@@ -134,10 +188,6 @@ class BudgetState(
     /** The smallest step the game can display, in displayed currency. */
     val displayedStep: Long get() = MlBudget.UNIT * currency.numerator / currency.denominator
 
-    /**
-     * Puts [choice] in effect. A detection is not stored: it belongs to the loaded save, so the
-     * next save is judged on its own evidence. A user choice is already stored by [selectCurrency].
-     */
     private fun adopt(choice: CurrencyChoice) {
         currency = choice.currency
         currencySource = choice.source
@@ -148,13 +198,19 @@ class BudgetState(
         if (next == currency && currencySource == CurrencySource.SELECTED) return
         adopt(CurrencyChoice(next, CurrencySource.SELECTED))
         currencies.choose(game, next)
-        // The drafts are in the old currency; drop them so nothing is written by accident.
-        val shownTransfer = original?.transfer?.let { currency.displayOrNull(it) }
-        transferDraft = shownTransfer?.toString().orEmpty()
-        salaryCurrentDraft = ""
-        salaryNewDraft = ""
-        banner = if (original != null && shownTransfer == null) {
-            "Currency set to $currencyLabel. This save value cannot be shown exactly in that " +
+        // The budget drafts are in the old currency; drop them so nothing is written by accident.
+        var inexact = false
+        for (cs in careers) {
+            if (!cs.isMasterLeague) continue
+            val base = cs.appliedValues ?: cs.originalValues
+            val shownTransfer = base?.transfer?.let { currency.displayOrNull(it) }
+            if (base != null && shownTransfer == null) inexact = true
+            cs.transferDraft = shownTransfer?.toString().orEmpty()
+            cs.salaryCurrentDraft = ""
+            cs.salaryNewDraft = ""
+        }
+        banner = if (inexact) {
+            "Currency set to $currencyLabel. A save value cannot be shown exactly in that " +
                 "currency; enter a value the game can show. The stored value is unchanged."
         } else {
             "Currency set to $currencyLabel. The stored value is unchanged."
@@ -162,74 +218,68 @@ class BudgetState(
     }
 
     /**
-     * Applies a quick-fill chip to the transfer draft. The draft only: nothing is written to the
-     * save and APPLIED does not change until SAVE CHANGES is pressed. The value is clamped to the
-     * verified maximum and aligned to the step the game can show in this currency.
+     * Applies a quick-fill chip to the active Master League transfer draft. The draft only:
+     * nothing is written to the save and APPLIED does not change until SAVE CHANGES is pressed.
      */
     fun quickFillTransfer(amount: Long?) {
-        if (!budgetsReadable) return
-        val next = QuickFill.apply(parse(transferDraft), amount, displayedMax, displayedStep)
+        val cs = activeMl ?: return
+        if (cs.originalValues == null) return
+        val next = QuickFill.apply(parse(cs.transferDraft), amount, displayedMax, displayedStep)
         if (next == null) {
-            lastError = "That quick-fill value is outside the verified range of the transfer budget."
+            lastError = "${careerName(cs)}: That quick-fill value is outside the verified range " +
+                "of the transfer budget."
             return
         }
-        transferDraft = next.toString()
+        cs.transferDraft = next.toString()
     }
 
-    /**
-     * Applies a quick-fill chip to the new salary draft. It starts from the draft that is there,
-     * else from the current salary draft, else from the salary cap the game shows. The draft
-     * only; SAVE CHANGES still writes the cap.
-     */
+    /** Applies a quick-fill chip to the active Master League new salary draft. */
     fun quickFillSalary(amount: Long?) {
-        val start = original ?: return
-        val base = parse(salaryNewDraft) ?: parse(salaryCurrentDraft)
+        val cs = activeMl ?: return
+        val start = cs.originalValues ?: return
+        val base = parse(cs.salaryNewDraft) ?: parse(cs.salaryCurrentDraft)
             ?: currency.displayOrNull(start.salaryCap) ?: return
         val next = QuickFill.apply(base, amount, displayedMax, displayedStep)
         if (next == null) {
-            lastError = "That quick-fill value is outside the verified range of the salary budget."
+            lastError = "${careerName(cs)}: That quick-fill value is outside the verified range " +
+                "of the salary budget."
             return
         }
-        salaryNewDraft = next.toString()
+        cs.salaryNewDraft = next.toString()
     }
 
-    /**
-     * Drops every draft and puts the fields back to the imported values. The edits that SAVE
-     * CHANGES already applied stay in memory; REVERT drops those too.
-     */
+    /** Drops every draft of every career that has one and puts the fields back to applied values. */
     fun undoDrafts() {
-        original?.let { start ->
-            transferDraft = currency.displayOrNull(start.transfer)?.toString().orEmpty()
-            salaryCurrentDraft = ""
-            salaryNewDraft = ""
-        }
-        balOriginal?.let { balDraft = (balApplied ?: it).toString() }
+        for (cs in careers) syncDraftsToApplied(cs)
         banner = "Drafts dropped. Applied changes stay in memory."
     }
 
-    /**
-     * The currency the save itself proves, or null.
-     *
-     * The real saves were searched for every ASCII and UTF-16 spelling of the five codes, the
-     * symbols and the names "Euro", "Pound", "Dollar" and "Yen". The only matches are a player
-     * named SEIGNEUR, the competition "UEFA Europa League" and random bytes; no field holds a
-     * currency. The game takes the currency from the console's settings, which the save does not
-     * record in either game. So no save gives reliable evidence, and this returns null. The
-     * workspace then uses the user's stored choice for this game, or Euro as a stated default.
-     */
+    /** Drops the drafts of one career only. Applied changes stay in memory. */
+    fun undoCareerDrafts(id: String) {
+        val cs = careers.firstOrNull { it.id == id } ?: return
+        syncDraftsToApplied(cs)
+        cs.error = null
+        banner = "Drafts dropped for ${cs.displayName}. Applied changes stay in memory."
+    }
+
     private fun detectCurrency(payload: ByteArray?): Currency? {
         if (payload == null) return null
         return null
     }
 
     var backup by mutableStateOf<NativeBackup?>(null)
+        private set
 
-    /** The Master League package, or null when the save holds none. */
-    var pkg by mutableStateOf<NativePackage?>(null)
+    /** Every active career of the loaded backup, in catalog order. */
+    var careers by mutableStateOf<List<CareerState>>(emptyList())
+        private set
 
-    /** The Become a Legend package, or null when the save holds none. */
-    var balPkg by mutableStateOf<NativePackage?>(null)
+    /** The career the editing cards show. */
+    var activeCareerId by mutableStateOf<String?>(null)
+        private set
+
     var sourceName by mutableStateOf<String?>(null)
+        private set
 
     /** The imported document, kept only for identity checks. Never written. */
     var sourceUri by mutableStateOf<String?>(null)
@@ -245,33 +295,60 @@ class BudgetState(
 
     /** Sizes used by the session record. */
     private var sourceBytesSize: Long = 0
-    private var payloadSize: Long = 0
 
-    /** Values read from the loaded save. */
-    var original by mutableStateOf<MlBudget.Values?>(null)
+    val activeCareer: CareerState?
+        get() = careers.firstOrNull { it.id == activeCareerId } ?: careers.firstOrNull()
 
-    /** Values applied to the in-memory working copy. */
-    var applied by mutableStateOf<MlBudget.Values?>(null)
+    private val activeMl: CareerState?
+        get() = activeCareer?.takeIf { it.isMasterLeague }
 
-    /** Focus points read from the Become a Legend package. */
-    var balOriginal by mutableStateOf<Int?>(null)
+    private val activeBal: CareerState?
+        get() = activeCareer?.takeIf { it.isMasterLeague.not() }
 
-    /** Points already spent in the seven training areas, when the block was read. */
-    var balAllocated by mutableStateOf<Int?>(null)
+    /** The active Master League package, or null when the active career is not Master League. */
+    val pkg: NativePackage? get() = activeMl?.pkg
 
-    /** Focus points applied to the working copy. */
-    var balApplied by mutableStateOf<Int?>(null)
+    /** The active Become a Legend package, or null when the active career is not that mode. */
+    val balPkg: NativePackage? get() = activeBal?.pkg
 
-    /** The working payload; null until SAVE CHANGES writes a change. */
-    private var working by mutableStateOf<ByteArray?>(null)
+    /** Values read from the active Master League save. */
+    val original: MlBudget.Values? get() = activeMl?.originalValues
 
-    /** The edited Become a Legend payload; null until SAVE CHANGES writes a change. */
-    private var balWorking by mutableStateOf<ByteArray?>(null)
+    /** Values applied to the active Master League working copy. */
+    val applied: MlBudget.Values? get() = activeMl?.appliedValues
 
-    var transferDraft by mutableStateOf("")
-    var salaryCurrentDraft by mutableStateOf("")
-    var salaryNewDraft by mutableStateOf("")
-    var balDraft by mutableStateOf("")
+    /** Focus points read from the active Become a Legend package. */
+    val balOriginal: Int? get() = activeBal?.originalFocus
+
+    /** Points already spent in the seven training areas of the active BAL career. */
+    val balAllocated: Int? get() = activeBal?.allocatedFocus
+
+    /** Focus points applied to the active Become a Legend working copy. */
+    val balApplied: Int? get() = activeBal?.appliedFocus
+
+    var transferDraft: String
+        get() = activeMl?.transferDraft ?: ""
+        set(value) {
+            activeMl?.transferDraft = value
+        }
+
+    var salaryCurrentDraft: String
+        get() = activeMl?.salaryCurrentDraft ?: ""
+        set(value) {
+            activeMl?.salaryCurrentDraft = value
+        }
+
+    var salaryNewDraft: String
+        get() = activeMl?.salaryNewDraft ?: ""
+        set(value) {
+            activeMl?.salaryNewDraft = value
+        }
+
+    var balDraft: String
+        get() = activeBal?.focusDraft ?: ""
+        set(value) {
+            activeBal?.focusDraft = value
+        }
 
     /** Bytes and counts of the private files the editor keeps. */
     var storageSnapshotBytes by mutableStateOf(0L)
@@ -303,82 +380,175 @@ class BudgetState(
 
     val version: String get() = BuildConfig.VERSION_NAME
 
-    val isLoaded: Boolean get() = pkg != null || balPkg != null
-    val mlLoaded: Boolean get() = pkg != null
+    val isLoaded: Boolean get() = careers.isNotEmpty()
+    val mlLoaded: Boolean get() = careers.any { it.isMasterLeague }
     val budgetsReadable: Boolean get() = original != null
     val focusReadable: Boolean get() = balOriginal != null
-    val modified: Boolean get() = working != null || balWorking != null
+    val modified: Boolean get() = careers.any { it.working != null }
 
-    val draftsDirty: Boolean
-        get() {
-            original?.let { start ->
-                if (transferDraft.trim() != currency.displayOrNull(start.transfer)?.toString().orEmpty()) {
-                    return true
-                }
-                if (salaryCurrentDraft.isNotBlank() || salaryNewDraft.isNotBlank()) return true
-            }
-            balOriginal?.let { start ->
-                if (balDraft.trim() != start.toString()) return true
-            }
-            return false
-        }
+    /** True when any career has a draft that differs from its applied or imported value. */
+    val draftsDirty: Boolean get() = careers.any { pendingSummary(it) != null }
 
     val hasUnsaved: Boolean get() = modified || draftsDirty
+
+    val selectedCount: Int get() = careers.count { it.selected }
+
+    /** The pending draft summary of one career, or null when its drafts match its applied values. */
+    fun careerDraftSummary(cs: CareerState): String? = pendingSummary(cs)
+
+    /** True when one career has a draft that differs from its applied or imported value. */
+    fun careerHasDraft(cs: CareerState): Boolean = pendingSummary(cs) != null
+
+    /** Selected careers with a pending draft, for the review before applying. */
+    fun reviewChanges(): List<CareerReview> = careers.filter { it.selected }.mapNotNull { cs ->
+        val summary = cs.error ?: pendingSummary(cs) ?: return@mapNotNull null
+        CareerReview(
+            id = cs.id,
+            displayName = cs.displayName,
+            slot = cs.slot,
+            modeLabel = cs.modeLabel,
+            summary = summary,
+            valid = cs.error == null && pendingSummary(cs) != null && !isInvalidDraft(cs)
+        )
+    }
+
+    private fun isInvalidDraft(cs: CareerState): Boolean {
+        val text = pendingSummary(cs) ?: return false
+        return text.contains("not valid")
+    }
 
     private fun quantise(value: Long): Long = value / MlBudget.UNIT * MlBudget.UNIT
 
     private fun parse(text: String): Long? = text.trim().replace(",", "").toLongOrNull()
 
-    /** The transfer draft as a value, or null when the field is empty or unusable. */
-    fun draftTransfer(): Long? {
-        val shown = parse(transferDraft) ?: return null
+    private fun budgetFor(cs: CareerState): BudgetFormat = MlBudget.forGame(cs.game)
+
+    private fun focusFor(cs: CareerState): FocusFormat = BalFocus.forGame(cs.game)
+
+    private fun careerName(cs: CareerState): String = "${cs.displayName} (${cs.slot})"
+
+    /** The transfer draft of one career as a value, or null when empty or unusable. */
+    private fun draftTransferOf(cs: CareerState): Long? {
+        val shown = parse(cs.transferDraft) ?: return null
         val units = currency.units(shown) ?: return null
-        // The save stores the value in hundreds, so a value between two words cannot be written.
-        return units.takeIf { budget.storesExactly(it) }
+        return units.takeIf { budgetFor(cs).storesExactly(it) }
     }
 
-    /** The focus-points draft as a value, or null when it is empty or out of range. */
-    fun draftFocus(): Int? =
-        balDraft.trim().toIntOrNull()?.takeIf { it in 0..focusFormat.max }
+    /** The transfer draft of the active career as a value, or null when unusable. */
+    fun draftTransfer(): Long? = activeMl?.let { draftTransferOf(it) }
 
-    /** True when the focus draft would change the applied or imported value. */
-    private fun focusChangesPending(): Boolean {
-        val start = balOriginal ?: return false
-        val draft = draftFocus() ?: return false
-        return draft != (balApplied ?: start)
+    /** The focus-points draft of the active career, or null when empty or out of range. */
+    fun draftFocus(): Int? = activeBal?.let { draftFocusOf(it) }
+
+    private fun draftFocusOf(cs: CareerState): Int? =
+        cs.focusDraft.trim().toIntOrNull()?.takeIf { it in 0..focusFor(cs).max }
+
+    /** The cap the drafts of one career ask for, or null when unusable. */
+    private fun plannedCapOf(cs: CareerState): Long? {
+        val start = cs.originalValues ?: return null
+        val currentShown = parse(cs.salaryCurrentDraft) ?: return null
+        val wantedShown = parse(cs.salaryNewDraft) ?: return null
+        val current = currency.units(currentShown) ?: return null
+        val wanted = currency.units(wantedShown) ?: return null
+        val fmt = budgetFor(cs)
+        if (!fmt.storesExactly(current) || !fmt.storesExactly(wanted)) return null
+        return fmt.capFor(start.salaryCap, current, wanted)
     }
 
-    /** The cap the drafts ask for, or the current cap when the salary fields are empty. */
+    /** The cap the active career's drafts ask for, or the applied/imported cap when empty. */
     fun draftCap(): Long? {
-        val start = original ?: return null
+        val cs = activeMl ?: return null
+        val start = cs.originalValues ?: return null
+        val base = cs.appliedValues ?: start
         return when {
-            salaryCurrentDraft.isBlank() && salaryNewDraft.isBlank() -> start.salaryCap
-            else -> plannedCap()
+            cs.salaryCurrentDraft.isBlank() && cs.salaryNewDraft.isBlank() -> base.salaryCap
+            else -> plannedCapOf(cs)
         }
     }
 
-    /** The cap implied by the salary drafts. Null when a salary draft is unusable. */
-    private fun plannedCap(): Long? {
-        val start = original ?: return null
-        val currentShown = parse(salaryCurrentDraft) ?: return null
-        val wantedShown = parse(salaryNewDraft) ?: return null
-        val current = currency.units(currentShown) ?: return null
-        val wanted = currency.units(wantedShown) ?: return null
-        if (!budget.storesExactly(current) || !budget.storesExactly(wanted)) return null
-        return budget.capFor(start.salaryCap, current, wanted)
+    private fun draftChangesBudget(cs: CareerState): Boolean {
+        val start = cs.originalValues ?: return false
+        if (cs.transferDraft.isNotBlank() &&
+            cs.transferDraft.trim() != currency.displayOrNull(start.transfer)?.toString()
+        ) return true
+        return cs.salaryCurrentDraft.isNotBlank() || cs.salaryNewDraft.isNotBlank()
     }
 
-    /** True when the budget drafts would change the applied or imported words. */
-    private fun budgetChangesPending(): Boolean {
-        if (!budgetsReadable) return false
-        val transfer = draftTransfer() ?: return false
-        val cap = draftCap() ?: return false
-        val now = applied ?: original ?: return false
-        return quantise(transfer) != now.transfer || quantise(cap) != now.salaryCap
+    /** One line of what a draft would change in [cs], or null when there is no pending change. */
+    private fun pendingSummary(cs: CareerState): String? {
+        if (cs.isMasterLeague) {
+            val start = cs.originalValues
+            val parts = ArrayList<String>()
+            if (start != null) {
+                val base = cs.appliedValues ?: start
+                val draftTransfer = draftTransferOf(cs)
+                val shownBaseTransfer = currency.displayOrNull(base.transfer)
+                val transferText = cs.transferDraft.trim()
+                if (draftTransfer != null && quantise(draftTransfer) != base.transfer) {
+                    val shown = parse(cs.transferDraft)?.let { currency.displayOrNull(currency.units(it) ?: 0L) }
+                    parts.add(
+                        "Transfer budget: ${moneyText(shownBaseTransfer)} → ${moneyText(shown)}"
+                    )
+                } else if (transferText != shownBaseTransfer?.toString().orEmpty()) {
+                    parts.add("Transfer budget: draft is not valid")
+                }
+
+                val salaryDrafts = cs.salaryCurrentDraft.isNotBlank() || cs.salaryNewDraft.isNotBlank()
+                if (salaryDrafts) {
+                    val cap = plannedCapOf(cs)
+                    if (cap != null && quantise(cap) != base.salaryCap) {
+                        parts.add(
+                            "Salary cap: ${moneyText(currency.displayOrNull(base.salaryCap))} → " +
+                                moneyText(currency.displayOrNull(cap))
+                        )
+                    } else if (cap == null) {
+                        parts.add("Salary cap: draft is not valid")
+                    }
+                }
+            } else if (draftChangesBudget(cs)) {
+                parts.add("The budget block was not recognised in this save")
+            }
+            return parts.takeIf { it.isNotEmpty() }?.joinToString("; ")
+        }
+
+        val start = cs.originalFocus ?: return null
+        val base = cs.appliedFocus ?: start
+        val draft = draftFocusOf(cs)
+        return when {
+            draft != null && draft != base -> "Focus points: $base → $draft"
+            draft == null && cs.focusDraft.trim() != base.toString() ->
+                "Focus points: draft is not valid"
+            else -> null
+        }
     }
 
-    val canSave: Boolean
-        get() = layout.canSave
+    private fun moneyText(value: Long?): String =
+        if (value == null) "—" else "${currency.symbol}%,d".format(value)
+
+    private fun syncDraftsToApplied(cs: CareerState) {
+        if (cs.isMasterLeague) {
+            val base = cs.appliedValues ?: cs.originalValues
+            cs.transferDraft = base?.transfer?.let { currency.displayOrNull(it)?.toString() }.orEmpty()
+            cs.salaryCurrentDraft = ""
+            cs.salaryNewDraft = ""
+            cs.error = null
+        } else {
+            cs.focusDraft = (cs.appliedFocus ?: cs.originalFocus)?.toString().orEmpty()
+            cs.error = null
+        }
+    }
+
+    /** Puts the focus draft of the active career back to its applied or imported value. */
+    fun undoFocusDraft() {
+        val cs = activeBal ?: return
+        val value = cs.appliedFocus ?: cs.originalFocus ?: return
+        cs.focusDraft = value.toString()
+    }
+
+    private fun selectedDraftsDirty(): Boolean =
+        careers.any { it.selected && pendingSummary(it) != null }
+
+    val canSave: Boolean get() = layout.canSave
 
     val canExport: Boolean get() = layout.canExport
 
@@ -393,14 +563,34 @@ class BudgetState(
             modified = modified,
             hasUnsaved = hasUnsaved,
             busy = busy != null,
-            budgetChangesPending = budgetChangesPending(),
-            focusChangesPending = focusChangesPending()
+            budgetChangesPending = selectedDraftsDirty(),
+            focusChangesPending = false
         )
 
-    /** Puts the focus draft back to the last applied value, or to the imported value. */
-    fun undoFocusDraft() {
-        val value = balApplied ?: balOriginal ?: return
-        balDraft = value.toString()
+    // ------------------------------------------------------------ selection
+
+    fun setActiveCareer(id: String) {
+        if (careers.any { it.id == id }) activeCareerId = id
+    }
+
+    fun setSelected(id: String, selected: Boolean) {
+        careers.firstOrNull { it.id == id }?.selected = selected
+    }
+
+    fun selectAllCareers() {
+        for (cs in careers) cs.selected = true
+    }
+
+    fun selectAllMasterLeague() {
+        for (cs in careers) if (cs.isMasterLeague) cs.selected = true
+    }
+
+    fun selectAllBecomeALegend() {
+        for (cs in careers) if (!cs.isMasterLeague) cs.selected = true
+    }
+
+    fun clearCareerSelection() {
+        for (cs in careers) cs.selected = false
     }
 
     /**
@@ -411,30 +601,16 @@ class BudgetState(
     fun switchGame(next: PesGame) {
         if (next == game || busy != null) return
         game = next
-        // The selected game's own default (or its own earlier choice) shows immediately.
         theme = themes.themeFor(next)
         backup = null
-        pkg = null
-        balPkg = null
+        careers = emptyList()
+        activeCareerId = null
         sourceName = null
         snapshotId = null
         sourceBytesSize = 0
-        payloadSize = 0
-        original = null
-        applied = null
-        working = null
-        balOriginal = null
-        balAllocated = null
-        balApplied = null
-        balWorking = null
-        transferDraft = ""
-        salaryCurrentDraft = ""
-        salaryNewDraft = ""
-        balDraft = ""
         recovered = false
         lastExported = null
         lastExport = null
-        // The other game's choice is not this game's; each game keeps its own stored code.
         adopt(currencies.choice(next))
         sessions?.clear()
         banner = "${next.label} editor selected. Import a ${next.label} save."
@@ -443,9 +619,10 @@ class BudgetState(
     fun selectTheme(next: AppTheme) {
         if (theme.id == next.id) return
         theme = next
-        // Stored for this game only: the other game keeps its default or its own choice.
         themes.choose(game, next)
     }
+
+    // --------------------------------------------------------------- import
 
     fun importFromUri(uri: Uri, name: String?) {
         val ticket = coordinator.ticket("import")
@@ -489,7 +666,26 @@ class BudgetState(
         }
     }
 
-    /** Reads, snapshots and commits a new session under the coordinator ticket. */
+    private fun makeCareer(ref: CareerRef, pkg: NativePackage, backup: NativeBackup): CareerState {
+        val g = pkg.save.header.pesGame ?: game
+        val ml = if (ref.mode == NativeSaveType.MASTER_LEAGUE) MlBudget.forGame(g).read(pkg.bytes) else null
+        val fixed = if (ref.mode == NativeSaveType.BECOME_A_LEGEND) BalFocus.forGame(g).read(pkg.bytes) else null
+        return CareerState(
+            id = ref.stableId,
+            game = g,
+            mode = ref.mode,
+            slot = ref.slot,
+            displayName = ref.displayName,
+            club = ref.club,
+            pkg = pkg,
+            backup = backup,
+            originalValues = ml,
+            originalFocus = fixed?.focusPoints,
+            allocatedFocus = fixed?.allocated
+        )
+    }
+
+    /** Reads, snapshots and commits a new batch session under the coordinator ticket. */
     private suspend fun open(
         bytes: ByteArray,
         name: String,
@@ -498,32 +694,42 @@ class BudgetState(
         ticket: SessionCoordinator.Ticket
     ) {
         requireImportSpace(bytes.size.toLong())
-        val outcome = withContext(Dispatchers.Default) { SaveImporter.import(bytes, name) }
+        val outcome = try {
+            withContext(Dispatchers.Default) { SaveImporter.import(bytes, name) }
+        } catch (failure: ImportFailure) {
+            lastError = failure.message ?: "Import failed"
+            return
+        }
         if (outcome !is ImportOutcome.Native) {
             lastError =
                 "This is not a native-port ${game.label} save. Pick a backup ZIP or a data.bin."
             return
         }
         // A save of the other game is refused before any offset of this game is used.
-        val first = outcome.backup.packages.firstOrNull { !it.backupCopy }
+        val first = outcome.backup.packages.firstOrNull {
+            !it.backupCopy && (it.saveType == NativeSaveType.MASTER_LEAGUE ||
+                it.saveType == NativeSaveType.BECOME_A_LEGEND)
+        }
         if (first != null) {
             PesGame.rejection(game, first)?.let { message ->
                 lastError = message
                 return
             }
         }
-        val master = outcome.backup.packages.firstOrNull {
-            it.saveType == NativeSaveType.MASTER_LEAGUE && !it.backupCopy
-        }
-        val legend = outcome.backup.packages.firstOrNull {
-            it.saveType == NativeSaveType.BECOME_A_LEGEND && !it.backupCopy
-        }
-        if (master == null && legend == null) {
+        val refs = CareerCatalog.forNative(outcome.backup).filter { it.gameLabel == game.label }
+        if (refs.isEmpty()) {
             lastError = "$name holds no ${game.label} Master League or Become a Legend save."
             return
         }
-        val values = master?.let { withContext(Dispatchers.Default) { budget.read(it.bytes) } }
-        val focus = legend?.let { withContext(Dispatchers.Default) { focusFormat.read(it.bytes) } }
+        val prepared = withContext(Dispatchers.Default) {
+            refs.mapNotNull { ref ->
+                outcome.backup.packageFor(ref.dataPath)?.let { pkg -> makeCareer(ref, pkg, outcome.backup) }
+            }
+        }
+        if (prepared.isEmpty()) {
+            lastError = "$name holds no readable ${game.label} career save."
+            return
+        }
         val snapshot = snapshots?.let { storeSnapshot ->
             withContext(Dispatchers.IO) { storeSnapshot.save(bytes, name) }
         }
@@ -532,72 +738,56 @@ class BudgetState(
 
         fun publish() {
             backup = outcome.backup
-            pkg = master
-            balPkg = legend
+            careers = prepared
+            for (cs in prepared) cs.selected = true
+            activeCareerId = prepared.first().id
             sourceName = name
             sourceUri = uri
             snapshotId = snapshot?.id
             sourceBytesSize = bytes.size.toLong()
-            payloadSize = (master ?: legend)?.bytes?.size?.toLong() ?: 0L
             recovered = false
-            original = values
-            applied = null
-            working = null
-            balOriginal = focus?.focusPoints
-            balAllocated = focus?.allocated
-            balApplied = null
-            balWorking = null
             // A detected currency is this save's own; otherwise the user's stored choice for
             // this game; otherwise the Euro default, labelled as a default.
-            val detected = detectCurrency(master?.bytes)
+            val detected = detectCurrency(
+                prepared.firstOrNull { it.isMasterLeague }?.pkg?.bytes ?: prepared.first().pkg.bytes
+            )
             adopt(
                 if (detected != null) CurrencyChoice(detected, CurrencySource.DETECTED)
                 else currencies.choice(game)
             )
-            transferDraft = values?.transfer?.let { currency.displayOrNull(it)?.toString() }.orEmpty()
-            salaryCurrentDraft = ""
-            salaryNewDraft = ""
-            balDraft = focus?.focusPoints?.toString().orEmpty()
+            for (cs in prepared) syncDraftsToApplied(cs)
             lastExported = null
             lastExport = null
-            banner = when {
-                values != null -> "${master!!.save.header.gameLabel} Master League loaded"
-                focus != null -> "${legend!!.save.header.gameLabel} Become a Legend loaded"
-                else -> "The budget block was not recognised in this save."
-            }
+            banner = "${prepared.first().game.label} loaded: ${prepared.size} career(s) · " +
+                "${prepared.count { it.isMasterLeague }} Master League, " +
+                "${prepared.count { !it.isMasterLeague }} Become a Legend"
         }
 
         val store = sessions
         if (store == null || snapshot == null) {
-            // No persistent session is available, so the edit lives in memory for this process.
             publish()
             refreshStorage()
             return
         }
-        // The new record replaces any earlier one, so a stale Master League session is never
-        // restored after a Become a Legend import. This record names whichever package the save
-        // holds, and the focus points of a Become a Legend package.
         val record = SessionStore.Session(
             sourceSha256 = snapshot.id,
             sourceSize = bytes.size.toLong(),
             sourceName = name,
             sourceUri = uri,
             archive = outcome.backup.archive,
-            packagePath = master?.dataPath ?: "",
-            payloadSize = master?.bytes?.size?.toLong() ?: 0L,
-            transfer = values?.transfer ?: 0L,
-            salaryCap = values?.salaryCap ?: 0L,
+            packagePath = "",
+            payloadSize = 0L,
+            transfer = 0L,
+            salaryCap = 0L,
             workingSha256 = null,
             applied = false,
             updatedAt = System.currentTimeMillis(),
-            focusPackagePath = legend?.dataPath,
-            focusOriginal = focus?.focusPoints,
-            focusApplied = null,
-            focusPayloadSize = legend?.bytes?.size?.toLong() ?: 0L,
-            focusWorkingSha256 = null
+            careers = sessionCareers(careers)
         )
         coordinator.commitSection {
-            val result = withContext(Dispatchers.IO) { store.commit(generation, record, null) }
+            val result = withContext(Dispatchers.IO) {
+                store.commitBatch(generation, record, emptyMap())
+            }
             publish()
             if (result is SessionStore.Outcome.Unconfirmed) {
                 banner = "Save loaded, but the storage did not confirm the session record. " +
@@ -607,209 +797,234 @@ class BudgetState(
         refreshStorage()
     }
 
-    /**
-     * Applies the drafts to a new working copy and commits it.
-     *
-     * In-memory state changes only after the session record was replaced. A cancelled or stale
-     * save therefore never looks committed.
-     */
+    // -------------------------------------------------------------- editing
+
     /** One edited payload, with the values that must read back from it. */
     private class Edit(val payload: ByteArray, val ml: MlBudget.Values?, val focus: Int?)
 
-    /** The budget edit asked for by the drafts, or null when there is nothing to write. */
-    private fun buildBudgetEdit(): Edit? {
-        val current = pkg ?: return null
-        val start = original ?: run {
-            if (balPkg == null || draftChangesBudget()) {
-                lastError = "The budget block in this save was not recognised, so nothing can be written."
+    private fun fail(cs: CareerState, reason: String): Edit? {
+        cs.error = reason
+        lastError = "${careerName(cs)}: $reason"
+        return null
+    }
+
+    private fun allowedBudgetRanges(fmt: BudgetFormat): List<IntRange> = buildList {
+        add(fmt.transferOffset until fmt.transferOffset + 4)
+        fmt.salaryOffset?.let { add(it until it + 4) }
+    }
+
+    private fun allowedFocusRanges(fmt: FocusFormat): List<IntRange> = listOf(
+        fmt.focusOffset until fmt.focusOffset + 1,
+        fmt.totalOffset until fmt.totalOffset + 1
+    )
+
+    private fun strayBytes(payload: ByteArray, original: ByteArray, allowed: List<IntRange>): Int {
+        if (payload.size != original.size) return maxOf(payload.size, original.size)
+        var count = 0
+        for (i in original.indices) {
+            if (original[i] != payload[i] && allowed.none { i in it }) count++
+        }
+        return count
+    }
+
+    /** The budget edit asked for by one career's drafts, or null when there is nothing to write. */
+    private fun buildBudgetEdit(cs: CareerState): Edit? {
+        val fmt = budgetFor(cs)
+        val start = cs.originalValues
+        if (start == null) {
+            if (draftChangesBudget(cs)) {
+                fail(cs, "The budget block in this save was not recognised, so nothing can be written.")
             }
             return null
         }
-        val transfer = draftTransfer()
+        val transfer = draftTransferOf(cs)
         if (transfer == null) {
-            lastError = "Enter a transfer budget the game can show: a multiple of " +
-                "$displayedStep, up to $displayedMax ($currencyLabel)."
-            return null
+            return fail(
+                cs,
+                "Enter a transfer budget the game can show: a multiple of $displayedStep, " +
+                    "up to $displayedMax ($currencyLabel)."
+            )
         }
         val cap = when {
-            salaryCurrentDraft.isBlank() && salaryNewDraft.isBlank() -> start.salaryCap
-            salaryCurrentDraft.isBlank() || salaryNewDraft.isBlank() -> {
-                lastError = "Enter both salary values what the game shows now and the new value."
-                return null
+            cs.salaryCurrentDraft.isBlank() && cs.salaryNewDraft.isBlank() -> start.salaryCap
+            cs.salaryCurrentDraft.isBlank() || cs.salaryNewDraft.isBlank() -> {
+                return fail(cs, "Enter both salary values: what the game shows now and the new value.")
             }
-            else -> plannedCap() ?: run {
-                lastError = "Enter the salary the game shows now (0 to " +
-                    "${currency.displayOrNull(start.salaryCap) ?: "—"}) " +
-                    "and a new salary budget up to $displayedMax ($currencyLabel), in steps of " +
-                    "$displayedStep."
-                return null
+            else -> plannedCapOf(cs) ?: run {
+                return fail(
+                    cs,
+                    "Enter the salary the game shows now (0 to " +
+                        "${currency.displayOrNull(start.salaryCap) ?: "—"}) and a new salary " +
+                        "budget up to $displayedMax ($currencyLabel), in steps of $displayedStep."
+                )
             }
         }
-        val now = applied ?: start
+        val now = cs.appliedValues ?: start
         if (quantise(transfer) == now.transfer && quantise(cap) == now.salaryCap) return null
-        val payload = current.bytes.copyOf()
-        if (!budget.write(payload, transfer, cap)) {
-            lastError = "The budget block was not recognised, so nothing was written."
-            return null
+        val payload = cs.pkg.bytes.copyOf()
+        if (!fmt.write(payload, transfer, cap)) {
+            return fail(cs, "The budget block was not recognised, so nothing was written.")
         }
-        val check = budget.read(payload)
+        val check = fmt.read(payload)
         if (check == null || check.transfer != quantise(transfer) || check.salaryCap != quantise(cap)) {
-            lastError = "The edited values did not read back. Nothing was changed."
-            return null
+            return fail(cs, "The edited values did not read back. Nothing was changed.")
+        }
+        val stray = strayBytes(payload, cs.pkg.bytes, allowedBudgetRanges(fmt))
+        if (stray > 0) {
+            return fail(cs, "$stray byte(s) outside the budget fields changed. Nothing was changed.")
         }
         return Edit(payload, check, null)
     }
 
-    /** The focus-points edit asked for by the draft, or null when there is nothing to write. */
-    private fun buildFocusEdit(): Edit? {
-        val current = balPkg ?: return null
-        val start = balOriginal
+    /** The focus-points edit asked for by one career's draft, or null when nothing changes. */
+    private fun buildFocusEdit(cs: CareerState): Edit? {
+        val fmt = focusFor(cs)
+        val start = cs.originalFocus
         if (start == null) {
-            if (balDraft.isNotBlank()) {
-                lastError = "The focus points block was not recognised in this save, so nothing can be written."
+            if (cs.focusDraft.isNotBlank()) {
+                fail(cs, "The focus points block was not recognised in this save, so nothing can be written.")
             }
             return null
         }
-        val draft = draftFocus()
+        val draft = draftFocusOf(cs)
         if (draft == null) {
-            lastError = "Enter focus points between 0 and ${focusFormat.max}."
-            return null
+            return fail(cs, "Enter focus points between 0 and ${fmt.max}.")
         }
-        if (draft == (balApplied ?: start)) return null
-        val payload = current.bytes.copyOf()
-        if (!focusFormat.write(payload, draft)) {
-            lastError = "The focus points block was not recognised, so nothing was written."
-            return null
+        if (draft == (cs.appliedFocus ?: start)) return null
+        val payload = cs.pkg.bytes.copyOf()
+        if (!fmt.write(payload, draft)) {
+            return fail(cs, "The focus points block was not recognised, so nothing was written.")
         }
-        val check = focusFormat.read(payload)
+        val check = fmt.read(payload)
         if (check == null || check.focusPoints != draft) {
-            lastError = "The edited focus points did not read back. Nothing was changed."
-            return null
+            return fail(cs, "The edited focus points did not read back. Nothing was changed.")
+        }
+        val stray = strayBytes(payload, cs.pkg.bytes, allowedFocusRanges(fmt))
+        if (stray > 0) {
+            return fail(cs, "$stray byte(s) outside the focus points fields changed. Nothing was changed.")
         }
         return Edit(payload, null, draft)
     }
 
-    /** True when a budget draft differs from the imported value, used only for the message. */
-    private fun draftChangesBudget(): Boolean {
-        val start = original ?: return false
-        if (transferDraft.isNotBlank() &&
-            transferDraft.trim() != currency.displayOrNull(start.transfer)?.toString()
-        ) return true
-        return salaryCurrentDraft.isNotBlank() || salaryNewDraft.isNotBlank()
-    }
-
+    /** Applies the drafts of every selected career in one all-or-nothing transaction. */
     fun saveChanges() {
         if (busy != null) return
-        if (pkg == null && balPkg == null) return
-        val edits = ArrayList<Edit>(2)
-        buildBudgetEdit()?.let { edits.add(it) }
-        if (lastError != null) return
-        buildFocusEdit()?.let { edits.add(it) }
-        if (lastError != null) return
-        if (edits.isEmpty()) {
-            lastError = if (balPkg != null && pkg == null) {
-                "Enter a different focus points value before you save."
-            } else {
-                "Enter a different budget or focus points value before you save."
-            }
+        if (careers.isEmpty()) return
+        val selected = careers.filter { it.selected }
+        if (selected.isEmpty()) {
+            lastError = "Select at least one career before you save."
             return
         }
-        val budget = edits.firstOrNull { it.ml != null }
-        val focusEdit = edits.firstOrNull { it.focus != null }
-        val current = pkg
-        val legend = balPkg
-        val snapshot = snapshotId
-        // The working copies and values in effect after this save. A package that was not edited
-        // keeps the working copy it already had, so one record always describes both packages.
-        val mlWorking = budget?.payload ?: working
-        val mlValues = budget?.ml ?: applied
-        val focusWorking = focusEdit?.payload ?: balWorking
-        // A value is stored only together with the copy that holds it.
-        val focusValue = (focusEdit?.focus ?: balApplied).takeIf { focusWorking != null }
+        for (cs in careers) cs.error = null
+        lastError = null
+
+        class Planned(
+            val cs: CareerState,
+            val payload: ByteArray,
+            val values: MlBudget.Values?,
+            val focus: Int?
+        )
+
+        val planned = ArrayList<Planned>()
+        // Validate every selected career before anything is persisted. The first failure stops
+        // the whole batch, so no career in it is reported as applied.
+        for (cs in selected) {
+            val edit = if (cs.isMasterLeague) buildBudgetEdit(cs) else buildFocusEdit(cs)
+            if (cs.error != null) return
+            if (edit != null) planned.add(Planned(cs, edit.payload, edit.ml, edit.focus))
+        }
+        if (planned.isEmpty()) {
+            lastError = "Enter a different value in at least one selected career before you save."
+            return
+        }
+
         val ticket = coordinator.ticket("save")
-        // Set the flag before the coroutine starts so a second tap cannot issue a newer ticket
-        // that rejects this save as stale.
         busy = "Saving changes"
+        val plannedById = HashMap<String, Edit>()
+        for (p in planned) plannedById[p.cs.id] = Edit(p.payload, p.values, p.focus)
+        val records = sessionCareers(careers, plannedById)
+        val working = HashMap<String, ByteArray>()
+        for (cs in careers) {
+            val p = planned.firstOrNull { it.cs.id == cs.id }
+            val bytes = p?.payload ?: cs.working
+            if (bytes != null) working[cs.id] = bytes
+        }
         scope.launch {
             try {
                 coordinator.execute(ticket) { generation ->
                     val store = sessions
-                    if (store != null && snapshot != null && (current != null || legend != null)) {
+                    val snap = snapshotId
+
+                    fun publish() {
+                        for (p in planned) {
+                            p.cs.publishApplied(p.payload, p.values, p.focus)
+                        }
+                        banner = "Changes applied in memory for ${planned.size} career(s) · " +
+                            "press EXPORT SAVE"
+                    }
+
+                    if (store != null && snap != null) {
                         val record = SessionStore.Session(
-                            sourceSha256 = snapshot,
+                            sourceSha256 = snap,
                             sourceSize = sourceBytesSize,
                             sourceName = sourceName ?: "save.zip",
                             sourceUri = sourceUri,
                             archive = backup?.archive == true,
-                            packagePath = current?.dataPath ?: "",
-                            payloadSize = mlWorking?.size?.toLong() ?: 0L,
-                            transfer = mlValues?.transfer ?: original?.transfer ?: 0L,
-                            salaryCap = mlValues?.salaryCap ?: original?.salaryCap ?: 0L,
-                            workingSha256 = mlWorking?.let { Hashing.sha256(it) },
-                            applied = mlWorking != null,
+                            packagePath = "",
+                            payloadSize = 0L,
+                            transfer = 0L,
+                            salaryCap = 0L,
+                            workingSha256 = null,
+                            applied = false,
                             updatedAt = System.currentTimeMillis(),
-                            focusPackagePath = legend?.dataPath,
-                            focusOriginal = balOriginal,
-                            focusApplied = focusValue,
-                            focusPayloadSize = focusWorking?.size?.toLong() ?: 0L,
-                            focusWorkingSha256 = focusWorking?.let { Hashing.sha256(it) }
+                            careers = records
                         )
                         coordinator.commitSection {
                             val outcome = withContext(Dispatchers.IO) {
-                                store.commit(generation, record, mlWorking, focusWorking)
+                                store.commitBatch(generation, record, working)
                             }
-                            working = mlWorking
-                            applied = mlValues
-                            balWorking = focusWorking
-                            balApplied = focusValue
+                            publish()
                             banner = when (outcome) {
                                 is SessionStore.Outcome.Committed ->
-                                    "Changes applied in memory · press EXPORT SAVE"
+                                    "Changes applied in memory for ${planned.size} career(s) · " +
+                                        "press EXPORT SAVE"
                                 is SessionStore.Outcome.Unconfirmed ->
                                     "Changes saved, but the storage did not confirm the commit. " +
                                         "It will be checked at the next start."
                             }
                         }
                     } else {
-                        withContext(NonCancellable) {
-                            working = mlWorking
-                            applied = mlValues
-                            balWorking = focusWorking
-                            balApplied = focusValue
-                            banner = "Changes applied in memory · press EXPORT SAVE"
-                        }
+                        withContext(NonCancellable) { publish() }
                     }
                 }
             } catch (e: StaleOperationException) {
                 lastError = "A newer action replaced this save. Nothing was saved."
             } catch (e: CancellationException) {
-                banner = "The save was cancelled before it was committed."
+                banner = "The save was cancelled before it was committed. Nothing was saved."
             } catch (e: Exception) {
-                lastError = e.message ?: "The save could not be stored. Nothing was changed."
+                lastError = "The save was not applied: " +
+                    "${e.message ?: "The session could not be stored."} No career in the batch " +
+                    "was changed."
             } finally {
                 busy = null
             }
         }
     }
 
+    // --------------------------------------------------------------- export
+
     /**
-     * Builds the edited save, verifies it, puts it in a ZIP and writes that ZIP to the game's
-     * Downloads folder. Every stage is shown only after the stage before it passed, and every
-     * failure names its stage. Nothing is reported as exported unless the file was read back from
-     * storage, byte for byte, and the archive inside it opened again.
+     * Builds one archive that holds every applied career change, verifies it and puts it in a
+     * ZIP. Every stage is shown only after the stage before it passed.
      */
     fun exportToDownloads() {
         if (busy != null) return
-        val current = pkg
-        val legend = balPkg
-        if (current == null && legend == null) {
+        if (careers.isEmpty()) {
             lastError = "Import a save before you export."
             return
         }
-        val replacements = LinkedHashMap<String, ByteArray>()
-        working?.let { if (current != null) replacements[current.dataPath] = it }
-        balWorking?.let { if (legend != null) replacements[legend.dataPath] = it }
-        if (replacements.isEmpty()) {
+        val applied = careers.filter { it.working != null }
+        if (applied.isEmpty()) {
             lastError = "Export stage 'building save' failed: press SAVE CHANGES before you export."
             return
         }
@@ -826,13 +1041,20 @@ class BudgetState(
                 "Import the save again."
             return
         }
-        val masterLeague = current != null
-        val zipName = ExportArchiveBuilder.fileName(game, masterLeague)
-        val edited = current ?: legend ?: return
-        val entryName = edited.dataPath.substringAfterLast('/')
+        if (!source.archive && applied.size != 1) {
+            lastError = "Export stage 'building save' failed: a single save file cannot hold " +
+                "${applied.size} careers. Import the backup ZIP instead."
+            return
+        }
+        val replacements = LinkedHashMap<String, ByteArray>()
+        for (cs in applied) replacements[cs.pkg.dataPath] = cs.working!!
+        val hasMl = applied.any { it.isMasterLeague }
+        val hasBal = applied.any { !it.isMasterLeague }
+        val zipName = ExportArchiveBuilder.combinedFileName(game, hasMl, hasBal, applied.size)
+        val first = applied.first()
+        val entryName = first.pkg.dataPath.substringAfterLast('/')
             .ifBlank { zipName.removeSuffix(".zip") + ".bin" }
         val ticket = coordinator.ticket("export")
-        // Set before the coroutine starts, so the screen shows the first stage immediately.
         busy = "Building save..."
         scope.launch {
             try {
@@ -871,10 +1093,8 @@ class BudgetState(
 
                     busy = "Creating ZIP archive..."
                     val archive = withContext(Dispatchers.Default) {
-                        // The folder is chosen with the picker after this archive is verified.
                         ExportFile(zipName, "", ExportArchiveBuilder.wrap(rebuilt, entryName))
                     }
-                    // An archive save keeps its own entries; a bare save is one wrapped entry.
                     val expected = if (ExportArchiveBuilder.isZip(rebuilt)) {
                         replacements.toMap()
                     } else {
@@ -889,8 +1109,6 @@ class BudgetState(
                         return@execute
                     }
 
-                    // The bytes are built and verified. The user now picks the destination with
-                    // Android's folder picker; nothing is written until that folder is known.
                     pendingExport = PendingDelivery(archive, expected)
                     exportPickerRequest += 1
                     banner = "ZIP file ready. Choose the destination folder to save it."
@@ -918,7 +1136,6 @@ class BudgetState(
     /** A verified ZIP waiting for the folder the user picks. */
     class PendingDelivery(val file: ExportFile, val expected: Map<String, ByteArray>)
 
-    /** The verified ZIP that waits for a destination, or null. */
     var pendingExport by mutableStateOf<PendingDelivery?>(null)
         private set
 
@@ -1036,7 +1253,9 @@ class BudgetState(
         }
     }
 
-    /** Restores an unfinished session after a process death. */
+    // -------------------------------------------------------------- restore
+
+    /** Restores an unfinished session after a process death. Schema 4 restores every career. */
     fun restoreSession() {
         val store = sessions ?: return
         val ticket = coordinator.ticket("restore")
@@ -1047,94 +1266,7 @@ class BudgetState(
                     when (val loaded = withContext(Dispatchers.IO) { store.load() }) {
                         is SessionStore.Load.Rejected -> banner = loaded.reason
                         SessionStore.Load.Empty -> Unit
-                        is SessionStore.Load.Ok -> {
-                            val session = loaded.session
-                            val snapshotBytes = withContext(Dispatchers.IO) {
-                                store.snapshotStore.bytes(session.sourceSha256, session.sourceSize)
-                            }
-                            val outcome = withContext(Dispatchers.Default) {
-                                SaveImporter.import(snapshotBytes, session.sourceName)
-                            }
-                            if (outcome !is ImportOutcome.Native) {
-                                banner = "The interrupted session could not be restored."
-                                return@execute
-                            }
-                            val master = if (session.packagePath.isNotBlank()) {
-                                outcome.backup.packageFor(session.packagePath)
-                            } else null
-                            val focusPath = session.focusPackagePath
-                            val legend = if (!focusPath.isNullOrBlank()) {
-                                outcome.backup.packageFor(focusPath)
-                            } else {
-                                outcome.backup.packages.firstOrNull {
-                                    it.saveType == NativeSaveType.BECOME_A_LEGEND && !it.backupCopy
-                                }
-                            }
-                            if (master == null && legend == null) {
-                                banner = "The interrupted session holds neither save any more."
-                                return@execute
-                            }
-                            // The stored session names its own game, so the offsets follow it,
-                            // and so does the game's own theme.
-                            (master ?: legend)?.save?.header?.pesGame?.let { restored ->
-                                game = restored
-                                theme = themes.themeFor(restored)
-                            }
-                            backup = outcome.backup
-                            pkg = master
-                            val focus = legend?.let { focusFormat.read(it.bytes) }
-                            balPkg = legend
-                            balOriginal = session.focusOriginal ?: focus?.focusPoints
-                            balAllocated = focus?.allocated
-                            sourceName = session.sourceName
-                            sourceUri = session.sourceUri
-                            snapshotId = session.sourceSha256
-                            original = master?.let { budget.read(it.bytes) }
-                            val detected = detectCurrency(master?.bytes ?: legend?.bytes)
-                            adopt(
-                                if (detected != null) CurrencyChoice(detected, CurrencySource.DETECTED)
-                                else currencies.choice(game)
-                            )
-                            transferDraft = if (master != null) {
-                                currency.displayOrNull(session.transfer)?.toString().orEmpty()
-                            } else ""
-                            salaryCurrentDraft = ""
-                            salaryNewDraft = ""
-                            sourceBytesSize = session.sourceSize
-                            payloadSize = session.payloadSize
-                            working = if (session.applied && session.workingSha256 != null) {
-                                withContext(Dispatchers.IO) {
-                                    store.loadWorking(loaded.generation, session.workingSha256)
-                                }
-                            } else null
-                            applied = if (session.applied) {
-                                MlBudget.Values(session.transfer, session.salaryCap)
-                            } else null
-                            // The stored focus copy must still read the value the record names.
-                            val storedFocus = session.focusWorkingSha256?.let { hash ->
-                                withContext(Dispatchers.IO) {
-                                    store.loadFocusWorking(loaded.generation, hash)
-                                }
-                            }
-                            val bal = BalSession.restore(
-                                original = balOriginal,
-                                applied = session.focusApplied,
-                                workingSha256 = session.focusWorkingSha256,
-                                storedWorking = storedFocus
-                            )
-                            balWorking = bal.working
-                            balApplied = bal.applied
-                            balDraft = (bal.applied ?: bal.original)?.toString().orEmpty()
-                            recovered = true
-                            banner = when {
-                                loaded.previousGeneration ->
-                                    "The last session was damaged. The previous committed session was restored."
-                                bal.warning != null ->
-                                    "Session restored, but the focus points copy did not verify. " +
-                                        "The imported value is shown."
-                                else -> "Session restored. Press EXPORT SAVE to continue."
-                            }
-                        }
+                        is SessionStore.Load.Ok -> restoreLoaded(store, loaded)
                     }
                 }
             } catch (e: StaleOperationException) {
@@ -1149,118 +1281,338 @@ class BudgetState(
         }
     }
 
+    private suspend fun restoreLoaded(store: SessionStore, loaded: SessionStore.Load.Ok) {
+        val session = loaded.session
+        val snapshotBytes = withContext(Dispatchers.IO) {
+            store.snapshotStore.bytes(session.sourceSha256, session.sourceSize)
+        }
+        val outcome = withContext(Dispatchers.Default) {
+            SaveImporter.import(snapshotBytes, session.sourceName)
+        }
+        if (outcome !is ImportOutcome.Native) {
+            banner = "The interrupted session could not be restored."
+            return
+        }
+        val restoredBackup = outcome.backup
+        val targetGame = session.careers.firstOrNull()?.let { record ->
+            PesGame.entries.firstOrNull { it.name == record.game }
+        } ?: session.packagePath.takeIf { it.isNotBlank() }?.let {
+            restoredBackup.packageFor(it)?.save?.header?.pesGame
+        } ?: session.focusPackagePath?.takeIf { it.isNotBlank() }?.let {
+            restoredBackup.packageFor(it)?.save?.header?.pesGame
+        }
+        if (targetGame != null) {
+            game = targetGame
+            theme = themes.themeFor(targetGame)
+        }
+        if (session.careers.isNotEmpty()) {
+            restoreBatch(store, loaded, restoredBackup)
+        } else {
+            restoreLegacy(store, loaded, restoredBackup)
+        }
+    }
+
+    private suspend fun restoreBatch(
+        store: SessionStore,
+        loaded: SessionStore.Load.Ok,
+        restoredBackup: NativeBackup
+    ) {
+        val session = loaded.session
+        val refs = CareerCatalog.forNative(restoredBackup)
+        val restored = ArrayList<CareerState>()
+        var warnings = false
+        for ((index, record) in session.careers.withIndex()) {
+            val ref = refs.firstOrNull { it.stableId == record.slotId }
+                ?: refs.firstOrNull {
+                    it.dataPath == record.packagePath && it.mode.name == record.mode
+                }
+                ?: continue
+            val pkg = restoredBackup.packageFor(ref.dataPath) ?: continue
+            val cs = makeCareer(ref, pkg, restoredBackup)
+            cs.selected = record.selected
+            if (record.applied) {
+                val hash = record.workingSha256
+                val bytes = if (hash != null) {
+                    withContext(Dispatchers.IO) {
+                        store.loadCareerWorking(loaded.generation, index, hash)
+                    }
+                } else null
+                var ok = false
+                if (bytes != null) {
+                    if (cs.isMasterLeague) {
+                        val values = budgetFor(cs).read(bytes)
+                        if (values != null && values.transfer == record.transfer &&
+                            values.salaryCap == record.salaryCap
+                        ) {
+                            cs.publishApplied(bytes, values, null)
+                            ok = true
+                        }
+                    } else {
+                        val read = focusFor(cs).read(bytes)
+                        if (read != null && read.focusPoints == record.focusApplied) {
+                            cs.publishApplied(bytes, null, read.focusPoints)
+                            ok = true
+                        }
+                    }
+                }
+                if (!ok) warnings = true
+            }
+            restored.add(cs)
+        }
+        if (restored.isEmpty()) {
+            banner = "The interrupted session holds none of its careers any more."
+            return
+        }
+        publishRestored(restoredBackup, session, restored)
+        recovered = true
+        banner = when {
+            loaded.previousGeneration ->
+                "The last session was damaged. The previous committed session was restored."
+            warnings ->
+                "Session restored, but a working copy did not verify. The imported value is " +
+                    "shown for that career."
+            else -> "Session restored for ${restored.size} career(s). Press EXPORT SAVE to continue."
+        }
+    }
+
+    /** Schema 2 and 3 sessions: one Master League package and an optional Become a Legend package. */
+    private suspend fun restoreLegacy(
+        store: SessionStore,
+        loaded: SessionStore.Load.Ok,
+        restoredBackup: NativeBackup
+    ) {
+        val session = loaded.session
+        val refs = CareerCatalog.forNative(restoredBackup)
+        val restored = ArrayList<CareerState>()
+        var warning: String? = null
+
+        val masterRef = refs.firstOrNull {
+            it.isMasterLeague && it.dataPath == session.packagePath
+        }
+        if (masterRef != null) {
+            restoredBackup.packageFor(masterRef.dataPath)?.let { pkg ->
+                val cs = makeCareer(masterRef, pkg, restoredBackup)
+                if (session.applied && session.workingSha256 != null) {
+                    val bytes = withContext(Dispatchers.IO) {
+                        store.loadWorking(loaded.generation, session.workingSha256)
+                    }
+                    if (bytes != null) {
+                        val values = budgetFor(cs).read(bytes)
+                        if (values != null && values.transfer == session.transfer &&
+                            values.salaryCap == session.salaryCap
+                        ) {
+                            cs.publishApplied(bytes, values, null)
+                        } else {
+                            warning = "The Master League working copy did not verify."
+                        }
+                    } else {
+                        warning = "The Master League working copy did not verify."
+                    }
+                }
+                restored.add(cs)
+            }
+        }
+
+        val focusPath = session.focusPackagePath
+        val legendRef = if (!focusPath.isNullOrBlank()) {
+            refs.firstOrNull { !it.isMasterLeague && it.dataPath == focusPath }
+        } else {
+            refs.firstOrNull { !it.isMasterLeague }
+        }
+        if (legendRef != null) {
+            restoredBackup.packageFor(legendRef.dataPath)?.let { pkg ->
+                val cs = makeCareer(legendRef, pkg, restoredBackup)
+                if (session.focusApplied != null) {
+                    val storedFocus = session.focusWorkingSha256?.let { hash ->
+                        withContext(Dispatchers.IO) {
+                            store.loadFocusWorking(loaded.generation, hash)
+                        }
+                    }
+                    val bal = BalSession.restore(
+                        original = cs.originalFocus ?: session.focusOriginal,
+                        applied = session.focusApplied,
+                        workingSha256 = session.focusWorkingSha256,
+                        storedWorking = storedFocus
+                    )
+                    if (bal.working != null && bal.applied != null) {
+                        cs.publishApplied(bal.working, null, bal.applied)
+                    } else {
+                        warning = "The focus points working copy did not verify."
+                    }
+                }
+                restored.add(cs)
+            }
+        }
+
+        if (restored.isEmpty()) {
+            banner = "The interrupted session holds neither save any more."
+            return
+        }
+        publishRestored(restoredBackup, session, restored)
+        recovered = true
+        banner = when {
+            loaded.previousGeneration ->
+                "The last session was damaged. The previous committed session was restored."
+            session.focusApplied != null && restored.none { !it.isMasterLeague && it.applied } ->
+                "Session restored, but the focus points copy did not verify. " +
+                    "The imported value is shown."
+            warning != null -> "Session restored, but $warning The imported value is shown."
+            else -> "Session restored. Press EXPORT SAVE to continue."
+        }
+    }
+
+    private fun publishRestored(
+        restoredBackup: NativeBackup,
+        session: SessionStore.Session,
+        restored: List<CareerState>
+    ) {
+        backup = restoredBackup
+        careers = restored
+        activeCareerId = (restored.firstOrNull { it.selected } ?: restored.first()).id
+        sourceName = session.sourceName
+        sourceUri = session.sourceUri
+        snapshotId = session.sourceSha256
+        sourceBytesSize = session.sourceSize
+        val detected = detectCurrency(
+            restored.firstOrNull { it.isMasterLeague }?.pkg?.bytes ?: restored.first().pkg.bytes
+        )
+        adopt(
+            if (detected != null) CurrencyChoice(detected, CurrencySource.DETECTED)
+            else currencies.choice(game)
+        )
+        for (cs in restored) syncDraftsToApplied(cs)
+        lastExported = null
+        lastExport = null
+    }
+
+    // ---------------------------------------------------------------- verify
+
     /**
      * Re-imports the export and checks every written value and every other byte.
      *
-     * This is the gate in front of publication: the archive is compared entry by entry, then the
-     * produced file is re-imported and checked by [ExportCheck] for its game, save type, package,
-     * payload size, edited values and untouched bytes. Every failure names its stage.
+     * The archive is compared entry by entry against the import, so unselected careers, `.bak`
+     * folders, SYSTEM packages and other entries stay byte-identical. Every readable career is
+     * then re-imported and read back for its game, save type, package, payload size, applied
+     * values and untouched bytes.
      */
     private fun verify(bytes: ByteArray, replacements: Map<String, ByteArray>): String? {
-        val current = pkg
-        val legend = balPkg
-        if (current == null && legend == null) {
+        if (careers.isEmpty()) {
             return "Export stage 'verify' failed: no save is loaded. Nothing was published."
         }
         backup?.verifyArchive(bytes, replacements)?.let {
             return "Export stage 'archive' failed: $it Nothing was published."
         }
 
-        val expectations = ArrayList<ExportExpectation>(2)
-        if (current != null && (original != null || working != null)) {
-            val expected = applied ?: original
-                ?: return "Export stage 'verify' failed: no budget value was tracked. " +
-                    "Nothing was published."
-            val allowed = buildList {
-                add(budget.transferOffset until budget.transferOffset + 4)
-                budget.salaryOffset?.let { add(it until it + 4) }
+        val expectations = ArrayList<ExportExpectation>()
+        for (cs in careers) {
+            if (cs.isMasterLeague) {
+                val expected = cs.appliedValues ?: cs.originalValues ?: continue
+                val fmt = budgetFor(cs)
+                expectations.add(
+                    ExportExpectation(
+                        game = cs.game,
+                        saveType = cs.pkg.saveType,
+                        dataPath = cs.pkg.dataPath,
+                        original = cs.pkg.bytes,
+                        allowed = allowedBudgetRanges(fmt),
+                        budget = fmt,
+                        expectedBudget = expected
+                    )
+                )
+            } else {
+                val expected = cs.appliedFocus ?: cs.originalFocus ?: continue
+                val fmt = focusFor(cs)
+                expectations.add(
+                    ExportExpectation(
+                        game = cs.game,
+                        saveType = cs.pkg.saveType,
+                        dataPath = cs.pkg.dataPath,
+                        original = cs.pkg.bytes,
+                        allowed = allowedFocusRanges(fmt),
+                        focus = fmt,
+                        expectedFocus = expected
+                    )
+                )
             }
-            expectations.add(
-                ExportExpectation(
-                    game = game,
-                    saveType = current.saveType,
-                    dataPath = current.dataPath,
-                    original = current.bytes,
-                    allowed = allowed,
-                    budget = budget,
-                    expectedBudget = expected
-                )
-            )
         }
-
-        if (legend != null && (balOriginal != null || balWorking != null)) {
-            val expected = balApplied ?: balOriginal
-                ?: return "Export stage 'verify' failed: no focus points value was tracked. " +
-                    "Nothing was published."
-            expectations.add(
-                ExportExpectation(
-                    game = game,
-                    saveType = legend.saveType,
-                    dataPath = legend.dataPath,
-                    original = legend.bytes,
-                    // The pool byte may be raised with the value, so both bytes are allowed.
-                    allowed = listOf(
-                        focusFormat.focusOffset until focusFormat.focusOffset + 1,
-                        focusFormat.totalOffset until focusFormat.totalOffset + 1
-                    ),
-                    focus = focusFormat,
-                    expectedFocus = expected
-                )
-            )
+        if (expectations.isEmpty()) {
+            return "Export stage 'verify' failed: no career value was tracked. Nothing was published."
         }
-
         return ExportCheck.verify(bytes, expectations)
     }
 
-    /** Puts the save back to the values it was imported with. */
+    // ---------------------------------------------------------------- revert
+
+    /** Puts one career back to the values it was imported with. Other careers are kept. */
+    fun revertCareer(id: String) {
+        val target = careers.firstOrNull { it.id == id } ?: return
+        if (busy != null) return
+        if (target.working == null && pendingSummary(target) == null && target.error == null) return
+        revertSelected(id)
+    }
+
+    /** Puts the save back to the values it was imported with for every career. */
     fun revert() {
-        val start = original
-        val focusStart = balOriginal
-        if (start == null && focusStart == null) return
-        val current = pkg
-        val legend = balPkg
+        if (careers.isEmpty()) return
+        revertSelected(null)
+    }
+
+    private fun revertSelected(targetId: String?) {
         val ticket = coordinator.ticket("revert")
-        busy = "Reverting"
+        busy = if (targetId == null) "Reverting" else "Reverting"
         scope.launch {
             try {
                 coordinator.execute(ticket) { generation ->
                     val store = sessions
 
                     fun publish() {
-                        transferDraft = start?.transfer?.let { currency.displayOrNull(it)?.toString() }.orEmpty()
-                        salaryCurrentDraft = ""
-                        salaryNewDraft = ""
-                        balDraft = focusStart?.toString().orEmpty()
-                        working = null
-                        applied = null
-                        balWorking = null
-                        balApplied = null
-                        banner = "Reverted to the values in the save"
+                        for (cs in careers) {
+                            if (targetId == null || cs.id == targetId) {
+                                cs.publishApplied(null, null, null)
+                                cs.resetDraftsToOriginal()
+                                if (cs.isMasterLeague) {
+                                    val start = cs.originalValues
+                                    cs.transferDraft =
+                                        start?.transfer?.let { currency.displayOrNull(it)?.toString() }.orEmpty()
+                                    cs.salaryCurrentDraft = ""
+                                    cs.salaryNewDraft = ""
+                                } else {
+                                    cs.focusDraft = cs.originalFocus?.toString().orEmpty()
+                                }
+                            }
+                        }
+                        banner = if (targetId == null) {
+                            "Reverted to the values in the save"
+                        } else {
+                            "Reverted ${careers.firstOrNull { it.id == targetId }?.displayName ?: "the career"} " +
+                                "to the values in the save"
+                        }
                     }
 
-                    if (store != null && snapshotId != null && (current != null || legend != null)) {
+                    if (store != null && snapshotId != null) {
                         val record = SessionStore.Session(
                             sourceSha256 = snapshotId ?: "",
                             sourceSize = sourceBytesSize,
                             sourceName = sourceName ?: "save.zip",
                             sourceUri = sourceUri,
                             archive = backup?.archive == true,
-                            packagePath = current?.dataPath ?: "",
-                            payloadSize = payloadSize,
-                            transfer = start?.transfer ?: 0L,
-                            salaryCap = start?.salaryCap ?: 0L,
+                            packagePath = "",
+                            payloadSize = 0L,
+                            transfer = 0L,
+                            salaryCap = 0L,
                             workingSha256 = null,
                             applied = false,
                             updatedAt = System.currentTimeMillis(),
-                            focusPackagePath = legend?.dataPath,
-                            focusOriginal = focusStart,
-                            focusApplied = null,
-                            focusPayloadSize = legend?.bytes?.size?.toLong() ?: 0L,
-                            focusWorkingSha256 = null
+                            careers = sessionsWithReverted(targetId)
                         )
+                        val working = HashMap<String, ByteArray>()
+                        for (cs in careers) {
+                            if (targetId != null && cs.id == targetId) continue
+                            cs.working?.let { working[cs.id] = it }
+                        }
                         coordinator.commitSection {
                             val outcome = withContext(Dispatchers.IO) {
-                                store.commit(generation, record, null)
+                                store.commitBatch(generation, record, working)
                             }
                             publish()
                             if (outcome is SessionStore.Outcome.Unconfirmed) {
@@ -1277,7 +1629,8 @@ class BudgetState(
             } catch (e: CancellationException) {
                 banner = "The revert was cancelled."
             } catch (e: Exception) {
-                lastError = e.message ?: "The revert could not be stored. Nothing was changed."
+                lastError = "The revert was not applied: " +
+                    "${e.message ?: "The revert could not be stored."} Nothing was changed."
             } finally {
                 busy = null
             }
@@ -1297,10 +1650,11 @@ class BudgetState(
     }
 
     fun wageBill(): Long? {
-        val values = original ?: return null
-        val shownNow = parse(salaryCurrentDraft) ?: return null
+        val cs = activeMl ?: return null
+        val values = cs.originalValues ?: return null
+        val shownNow = parse(cs.salaryCurrentDraft) ?: return null
         val shownUnits = currency.units(shownNow) ?: return null
-        val wages = budget.wages(values.salaryCap, shownUnits) ?: return null
+        val wages = budgetFor(cs).wages(values.salaryCap, shownUnits) ?: return null
         return currency.displayOrNull(wages)
     }
 
@@ -1375,5 +1729,67 @@ class BudgetState(
 
     fun clearError() {
         lastError = null
+    }
+
+    // ----------------------------------------------------------- session data
+
+    /**
+     * The schema 4 career records of the current state, with optional planned edits applied.
+     * Planned entries are new working copies that are not published yet.
+     */
+    private fun sessionCareers(
+        list: List<CareerState>,
+        planned: Map<String, Edit> = emptyMap()
+    ): List<CareerSession> = list.map { cs ->
+        val p = planned[cs.id]
+        val working = p?.payload ?: cs.working
+        val values = when {
+            p != null && cs.isMasterLeague -> p.ml
+            else -> cs.appliedValues
+        }
+        val focus = when {
+            p != null && !cs.isMasterLeague -> p.focus
+            else -> cs.appliedFocus
+        }
+        CareerSession(
+            slotId = cs.id,
+            game = cs.game.name,
+            mode = cs.mode.name,
+            packagePath = cs.pkg.dataPath,
+            payloadSize = (working ?: cs.pkg.bytes).size.toLong(),
+            originalTransfer = cs.originalValues?.transfer ?: 0L,
+            originalSalaryCap = cs.originalValues?.salaryCap ?: 0L,
+            originalFocus = cs.originalFocus,
+            selected = cs.selected,
+            applied = working != null,
+            transfer = values?.transfer ?: cs.originalValues?.transfer ?: 0L,
+            salaryCap = values?.salaryCap ?: cs.originalValues?.salaryCap ?: 0L,
+            focusApplied = focus,
+            workingSha256 = working?.let { Hashing.sha256(it) }
+        )
+    }
+
+    /** Schema 4 records after reverting [targetId] (or every career when it is null). */
+    private fun sessionsWithReverted(targetId: String?): List<CareerSession> = careers.map { cs ->
+        val reverted = targetId == null || cs.id == targetId
+        val working = if (reverted) null else cs.working
+        val values = if (reverted) null else cs.appliedValues
+        val focus = if (reverted) null else cs.appliedFocus
+        CareerSession(
+            slotId = cs.id,
+            game = cs.game.name,
+            mode = cs.mode.name,
+            packagePath = cs.pkg.dataPath,
+            payloadSize = (working ?: cs.pkg.bytes).size.toLong(),
+            originalTransfer = cs.originalValues?.transfer ?: 0L,
+            originalSalaryCap = cs.originalValues?.salaryCap ?: 0L,
+            originalFocus = cs.originalFocus,
+            selected = cs.selected,
+            applied = working != null,
+            transfer = values?.transfer ?: cs.originalValues?.transfer ?: 0L,
+            salaryCap = values?.salaryCap ?: cs.originalValues?.salaryCap ?: 0L,
+            focusApplied = focus,
+            workingSha256 = working?.let { Hashing.sha256(it) }
+        )
     }
 }

@@ -11,11 +11,13 @@ import com.typhon.peseditor.pes13.Pes13Exception
 import com.typhon.peseditor.pes13.Pes13ExportResult
 import com.typhon.peseditor.pes13.Pes13FolderReader
 import com.typhon.peseditor.pes13.Pes13FolderWriter
-import com.typhon.peseditor.pes13.Pes13Layout
 import com.typhon.peseditor.pes13.Pes13Format
+import com.typhon.peseditor.pes13.Pes13Kind
+import com.typhon.peseditor.pes13.Pes13Layout
 import com.typhon.peseditor.pes13.Pes13Save
 import com.typhon.peseditor.pes13.Pes13Session
 import com.typhon.peseditor.pes13.Pes13TreeFile
+import com.typhon.peseditor.save.CareerCatalog
 import com.typhon.peseditor.save.Pes13Currency
 import com.typhon.peseditor.pes13.SafFolder
 import kotlinx.coroutines.CoroutineScope
@@ -24,26 +26,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** One row of the PES 2013 Career Manager: a career file of the imported folder. */
+data class Pes13CareerRow(
+    val path: String,
+    val slot: String,
+    val displayName: String,
+    val club: String,
+    val modeLabel: String,
+    val selected: Boolean,
+    val active: Boolean,
+    val applied: Boolean,
+    val draftPending: Boolean,
+    val error: String?
+)
+
 /**
  * The PES 2013 workspace: one imported KONAMI folder, its drafts, its applied edits and the
  * export proof. Kept apart from [BudgetState] so neither game's save data or offsets mix.
  *
- * The imported folder is copied once to the app's private storage before the first change, so a
- * backup exists even if the user overwrites the exported folder.
+ * Every career file of the folder (for example ML01.bin, ML02.bin, BL01.bin and BL02.bin) is
+ * its own career with its own selection, drafts, applied edits and undo stack. The imported
+ * folder is copied once to the app's private storage before the first change.
  */
 class Pes13State(
     private val scope: CoroutineScope,
     private val backupRoot: File,
     private val currencyStorage: CurrencyStorage = MemoryCurrencyStorage()
 ) {
-    /**
-     * The PES 2013 currency. It has its own key and its own factors (EUR/USD/GBP 1.0x, JPY
-     * 100.0x), so it is independent of the PES 2017 and PES 2018 workspaces.
-     *
-     * No supplied PES 2013 file holds a currency field, so the state starts as UNKNOWN and the
-     * screen says "Unknown currency" until the user picks one. A selection is stored and restored
-     * after a restart; it is always labelled as a choice, never as a detection.
-     */
     private val currencies = Pes13CurrencyBook(currencyStorage)
 
     var currency by mutableStateOf(Pes13Currency.UNKNOWN)
@@ -75,8 +84,8 @@ class Pes13State(
         currency = next
         currencySource = CurrencySource.SELECTED
         currencies.choose(next)
-        // The club draft was typed in the old currency, so it is dropped rather than misread.
-        clubDraft = ""
+        // The club drafts were typed in the old currency, so they are dropped rather than misread.
+        clubDraftsByPath = emptyMap()
         banner = "Currency set to ${next.displayName}. The stored values are unchanged."
     }
 
@@ -111,17 +120,36 @@ class Pes13State(
     var backupText by mutableStateOf<String?>(null)
         private set
 
-    /** Draft text, keyed by ability index. */
-    var abilityDrafts by mutableStateOf(mapOf<Int, String>())
+    /** Selected career files. Only selected careers are changed by SAVE CHANGES. */
+    var selectedPaths by mutableStateOf<Set<String>>(emptySet())
         private set
-    var clubDraft by mutableStateOf("")
+
+    /** The career file the editing cards show. */
+    var activePath by mutableStateOf<String?>(null)
         private set
+
+    /** Ability drafts per career file, keyed by path then ability index. */
+    private var abilityDraftsByPath by mutableStateOf<Map<String, Map<Int, String>>>(emptyMap())
+
+    /** Club value drafts per career file. */
+    private var clubDraftsByPath by mutableStateOf<Map<String, String>>(emptyMap())
+
+    /** Validation error per career file from the last SAVE CHANGES. */
+    private var careerErrors by mutableStateOf<Map<String, String>>(emptyMap())
+
+    /** Drafts of the active career, kept for the editing cards. */
+    val abilityDrafts: Map<Int, String>
+        get() = activePath?.let { abilityDraftsByPath[it] } ?: emptyMap()
+
+    val clubDraft: String
+        get() = activePath?.let { clubDraftsByPath[it] } ?: ""
 
     val isLoaded: Boolean get() = session != null
     val hasChanges: Boolean get() = session?.hasChanges == true
 
     val draftsPending: Boolean
-        get() = abilityDrafts.isNotEmpty() || clubDraft.isNotBlank()
+        get() = abilityDraftsByPath.values.any { it.isNotEmpty() } ||
+            clubDraftsByPath.values.any { it.isNotBlank() }
 
     val hasUnsaved: Boolean get() = hasChanges || draftsPending
 
@@ -129,17 +157,93 @@ class Pes13State(
 
     val canUndo: Boolean get() = session?.canUndo == true
 
-    /** The save the ability card edits: the Become a Legend file of the imported folder. */
+    /** The save the editing cards show: the active career file. */
+    val activeSave: Pes13Save? get() = activePath?.let { layout?.saves?.get(it) }
+
+    val activeModeLabel: String?
+        get() = activeSave?.let { if (it.kind == Pes13Kind.MASTER_LEAGUE) "Master League" else "Become a Legend" }
+
+    val activeDraftPending: Boolean
+        get() = activePath?.let { path ->
+            abilityDraftsByPath[path]?.isNotEmpty() == true ||
+                !clubDraftsByPath[path].isNullOrBlank()
+        } == true
+
+    val activeError: String? get() = activePath?.let { careerErrors[it] }
+
+    /** The first Become a Legend save of the imported folder. */
     val balSave get() = layout?.becomeALegend()
     val mlSave get() = layout?.masterLeague()
 
     val balPath: String? get() = layout?.saves?.entries?.firstOrNull {
-        it.value.kind == com.typhon.peseditor.pes13.Pes13Kind.BECOME_A_LEGEND
+        it.value.kind == Pes13Kind.BECOME_A_LEGEND
     }?.key
 
     val mlPath: String? get() = layout?.saves?.entries?.firstOrNull {
-        it.value.kind == com.typhon.peseditor.pes13.Pes13Kind.MASTER_LEAGUE
+        it.value.kind == Pes13Kind.MASTER_LEAGUE
     }?.key
+
+    val selectedCount: Int get() = careerRows().count { it.selected }
+
+    /** Every active career of the folder, in catalog order. */
+    fun careerRows(): List<Pes13CareerRow> {
+        val current = layout ?: return emptyList()
+        val session = session
+        return CareerCatalog.forPes13(current).map { ref ->
+            val path = ref.dataPath
+            val applied = session?.editsFor(path)?.isEmpty == false
+            val draft = abilityDraftsByPath[path]?.isNotEmpty() == true ||
+                !clubDraftsByPath[path].isNullOrBlank()
+            Pes13CareerRow(
+                path = path,
+                slot = ref.slot,
+                displayName = ref.displayName,
+                club = ref.club,
+                modeLabel = ref.modeLabel,
+                selected = path in selectedPaths,
+                active = path == activePath,
+                applied = applied,
+                draftPending = draft,
+                error = careerErrors[path]
+            )
+        }
+    }
+
+    fun setActive(path: String) {
+        if (layout?.saves?.containsKey(path) == true) activePath = path
+    }
+
+    fun setSelected(path: String, selected: Boolean) {
+        if (layout?.saves?.containsKey(path) != true) return
+        selectedPaths = if (selected) selectedPaths + path else selectedPaths - path
+    }
+
+    fun selectAllMasterLeague() {
+        selectedPaths = selectedPaths + mlPaths()
+    }
+
+    fun selectAllBecomeALegend() {
+        selectedPaths = selectedPaths + balPaths()
+    }
+
+    fun selectAllCareers() {
+        selectedPaths = careerPaths().toSet()
+    }
+
+    fun clearCareerSelection() {
+        selectedPaths = emptySet()
+    }
+
+    private fun careerPaths(): List<String> =
+        layout?.let { CareerCatalog.forPes13(it).map { ref -> ref.dataPath } } ?: emptyList()
+
+    private fun mlPaths(): Set<String> = layout?.saves?.entries
+        ?.filter { it.value.kind == Pes13Kind.MASTER_LEAGUE }?.map { it.key }?.toSet()
+        ?: emptySet()
+
+    private fun balPaths(): Set<String> = layout?.saves?.entries
+        ?.filter { it.value.kind == Pes13Kind.BECOME_A_LEGEND }?.map { it.key }?.toSet()
+        ?: emptySet()
 
     fun clearError() {
         lastError = null
@@ -166,8 +270,12 @@ class Pes13State(
         this.layout = layout
         this.session = Pes13Session(layout)
         this.sourceLabel = label
-        this.abilityDrafts = emptyMap()
-        this.clubDraft = ""
+        val rows = CareerCatalog.forPes13(layout)
+        this.selectedPaths = rows.map { it.dataPath }.toSet()
+        this.activePath = rows.firstOrNull()?.dataPath
+        this.abilityDraftsByPath = emptyMap()
+        this.clubDraftsByPath = emptyMap()
+        this.careerErrors = emptyMap()
         this.exportResult = null
         this.exportNote = null
         this.reimportIssues = emptyList()
@@ -196,89 +304,189 @@ class Pes13State(
 
     // ------------------------------------------------------------------- edits
 
+    /** Drafts one ability of the active career. The draft only; SAVE CHANGES applies it. */
     fun draftAbility(index: Int, text: String) {
-        abilityDrafts = if (text.isBlank()) abilityDrafts - index else abilityDrafts + (index to text)
+        val path = activePath ?: return
+        val current = abilityDraftsByPath[path].orEmpty()
+        val next = if (text.isBlank()) current - index else current + (index to text)
+        abilityDraftsByPath = if (next.isEmpty()) {
+            abilityDraftsByPath - path
+        } else {
+            abilityDraftsByPath + (path to next)
+        }
+        if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
     }
 
+    /** Drafts the club value of the active Master League career. */
     fun draftClub(text: String) {
-        clubDraft = text.filter { it.isDigit() }.take(18)
+        val path = activePath ?: return
+        val digits = text.filter { it.isDigit() }.take(18)
+        clubDraftsByPath = if (digits.isBlank()) {
+            clubDraftsByPath - path
+        } else {
+            clubDraftsByPath + (path to digits)
+        }
+        if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
     }
 
-    /** Applies every draft to the working session. All or nothing. */
+    /** Applies every draft of every selected career in one all-or-nothing step. */
     fun saveChanges() {
         val session = session ?: run {
             lastError = "Import a PES 2013 folder first."
             return
         }
-        val path = balPath
-        val abilityEntries = abilityDrafts.entries.toList()
-        for ((index, text) in abilityEntries) {
-            val value = text.trim().toIntOrNull()
-            if (value == null || value !in Pes13Attributes.MIN_VALUE..Pes13Attributes.MAX_VALUE) {
-                lastError = "${Pes13Attributes.all.getOrNull(index)?.name ?: "Ability"} must be 1 to 99."
-                return
+        val layout = layout ?: return
+        val rows = CareerCatalog.forPes13(layout)
+        val selectedRows = rows.filter { it.dataPath in selectedPaths }
+        if (selectedRows.isEmpty()) {
+            lastError = "Select at least one career before you save."
+            return
+        }
+        careerErrors = emptyMap()
+        lastError = null
+
+        class AbilityOp(val path: String, val index: Int, val value: Int)
+        class ClubOp(val path: String, val stored: Long)
+
+        val abilityOps = ArrayList<AbilityOp>()
+        val clubOps = ArrayList<ClubOp>()
+        var anyDraft = false
+
+        fun fail(path: String, displayName: String, reason: String) {
+            careerErrors = careerErrors + (path to reason)
+            lastError = "$displayName ($path): $reason"
+        }
+
+        // Validate every selected career before anything is written to the session.
+        for (ref in selectedRows) {
+            val path = ref.dataPath
+            val save = layout.saves[path] ?: continue
+            val abilities = abilityDraftsByPath[path].orEmpty()
+            if (abilities.isNotEmpty()) {
+                anyDraft = true
+                if (save.kind != Pes13Kind.BECOME_A_LEGEND || save.abilityBlock == null) {
+                    fail(path, ref.displayName, "This save has no verified player ability block.")
+                    return
+                }
+                for ((index, text) in abilities) {
+                    val value = text.trim().toIntOrNull()
+                    if (value == null || value !in Pes13Attributes.MIN_VALUE..Pes13Attributes.MAX_VALUE) {
+                        val name = Pes13Attributes.all.getOrNull(index)?.name ?: "Ability"
+                        fail(path, ref.displayName, "$name must be 1 to 99.")
+                        return
+                    }
+                    abilityOps.add(AbilityOp(path, index, value))
+                }
             }
-            if (path == null) {
-                lastError = "This folder has no Become a Legend save."
-                return
+            val clubText = clubDraftsByPath[path].orEmpty().trim()
+            if (clubText.isNotBlank()) {
+                anyDraft = true
+                if (save.kind != Pes13Kind.MASTER_LEAGUE || save.clubValue == null) {
+                    fail(path, ref.displayName, "This save has no recognised Master League club value.")
+                    return
+                }
+                val displayed = clubText.toLongOrNull()
+                val reference = displayed?.let { currency.referenceOrNull(it) }
+                val stored = reference?.let {
+                    try {
+                        Math.multiplyExact(it, Pes13Format.MONEY_SCALE)
+                    } catch (e: ArithmeticException) {
+                        null
+                    }
+                }
+                if (stored == null) {
+                    fail(
+                        path,
+                        ref.displayName,
+                        if (displayed == null) {
+                            "The club value is not a number this save can hold."
+                        } else {
+                            "Enter the club value in ${currency.displayName} that the game shows, " +
+                                "within the range this save can hold."
+                        }
+                    )
+                    return
+                }
+                if (stored < 0 || stored > Pes13Save.MAX_CLUB_VALUE) {
+                    fail(path, ref.displayName, "The club value is larger than this save can hold.")
+                    return
+                }
+                clubOps.add(ClubOp(path, stored))
             }
-            val issue = session.setAbility(path, index, value)
+        }
+        if (!anyDraft) {
+            lastError = "Enter a different value in at least one selected career before you save."
+            return
+        }
+
+        // Every selected career passed validation. Apply the whole batch now.
+        for (op in abilityOps) {
+            val issue = session.setAbility(op.path, op.index, op.value)
             if (issue != null) {
-                lastError = issue
+                fail(op.path, op.path, issue)
                 return
             }
         }
-        abilityDrafts = emptyMap()
-
-        val moneyPath = mlPath
-        if (clubDraft.isNotBlank()) {
-            val displayed = clubDraft.trim().toLongOrNull()
-            val reference = displayed?.let { currency.referenceOrNull(it) }
-            val stored = reference?.let {
-                try {
-                    Math.multiplyExact(it, Pes13Format.MONEY_SCALE)
-                } catch (e: ArithmeticException) {
-                    null
-                }
-            }
-            if (stored == null || moneyPath == null) {
-                lastError = if (displayed == null) {
-                    "The club value is not a number this save can hold."
-                } else {
-                    "Enter the club value in ${currency.displayName} that the game shows, " +
-                        "within the range this save can hold."
-                }
-                return
-            }
-            if (stored < 0 || stored > Pes13Save.MAX_CLUB_VALUE) {
-                lastError = "The club value is larger than this save can hold."
-                return
-            }
-            val issue = session.setClubValue(moneyPath, stored)
+        for (op in clubOps) {
+            val issue = session.setClubValue(op.path, op.stored)
             if (issue != null) {
-                lastError = issue
+                fail(op.path, op.path, issue)
                 return
             }
-            clubDraft = ""
         }
-
+        // Drafts of the selected careers are now applied; drafts of unselected careers stay.
+        for (ref in selectedRows) {
+            abilityDraftsByPath = abilityDraftsByPath - ref.dataPath
+            clubDraftsByPath = clubDraftsByPath - ref.dataPath
+        }
+        val changedCareers = selectedRows.count { ref ->
+            session.editsFor(ref.dataPath).isEmpty.not()
+        }
         banner = if (session.hasChanges) {
-            "${session.changedValueCount} value(s) are in the working copy. Export the folder to write them."
+            "${session.changedValueCount} value(s) are in the working copy for $changedCareers " +
+                "career(s). Export the folder to write them."
         } else {
             "No value changed."
         }
     }
 
+    /** Undoes the last applied change of the active career. */
     fun undoLast() {
         val session = session ?: return
-        val label = session.undoLast()
+        val label = activePath?.let { session.undoLastFor(it) } ?: session.undoLast()
         banner = if (label != null) "Undid $label." else "Nothing to undo."
     }
 
+    /** Undoes the last applied change of one career only. */
+    fun undoCareerLast(path: String) {
+        val session = session ?: return
+        val label = session.undoLastFor(path)
+        banner = if (label != null) "Undid $label." else "Nothing to undo for that career."
+    }
+
+    /** Drops the drafts of one career only. Applied changes stay in the working copy. */
+    fun undoCareerDrafts(path: String) {
+        abilityDraftsByPath = abilityDraftsByPath - path
+        clubDraftsByPath = clubDraftsByPath - path
+        if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
+        banner = "Drafts dropped for that career. Applied changes stay in memory."
+    }
+
+    /** Reverts one career to the imported values. Other careers are kept. */
+    fun revertCareer(path: String) {
+        session?.revert(path)
+        abilityDraftsByPath = abilityDraftsByPath - path
+        clubDraftsByPath = clubDraftsByPath - path
+        if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
+        banner = "Reverted that career to the values in the save."
+    }
+
+    /** Reverts every career and drops every draft. */
     fun revertAll() {
         session?.revertAll()
-        abilityDrafts = emptyMap()
-        clubDraft = ""
+        abilityDraftsByPath = emptyMap()
+        clubDraftsByPath = emptyMap()
+        careerErrors = emptyMap()
         exportResult = null
         exportNote = null
         reimportIssues = emptyList()
@@ -291,6 +499,8 @@ class Pes13State(
      * Writes the complete folder below [writer] under a folder named after the imported one,
      * reads every written file back, compares the folder against the working copy and imports
      * the written folder again to read the edited values.
+     *
+     * Careers that were not changed stay byte-identical to the imported folder.
      */
     fun exportFolder(writer: Pes13FolderWriter, reader: Pes13FolderReader) {
         val session = session ?: run {
@@ -314,8 +524,6 @@ class Pes13State(
             val result = session.verifyExport(written)
             exportResult = result
 
-            // The written folder is read back under the same relative paths as the imported
-            // one, so the re-import check compares like with like.
             val reimported = runCatching {
                 val again = reader.readAll(label).map { entry ->
                     Pes13TreeFile(entry.path.removePrefix("$label/"), entry.bytes)

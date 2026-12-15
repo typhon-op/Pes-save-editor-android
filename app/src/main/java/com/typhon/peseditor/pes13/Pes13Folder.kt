@@ -337,6 +337,26 @@ class Pes13Session(val layout: Pes13Layout) {
 
     fun undoLast(): String? {
         val step = undoStack.removeLastOrNull() ?: return null
+        applyUndo(step)
+        return step.label
+    }
+
+    /** Undoes the latest change of one file only. Other files keep their undo steps. */
+    fun undoLastFor(path: String): String? {
+        val index = undoStack.indexOfLast { it.path == path }
+        if (index < 0) return null
+        val step = undoStack.removeAt(index)
+        applyUndo(step)
+        return step.label
+    }
+
+    /** Drops every applied edit and undo step of one file only. Other files are kept. */
+    fun revert(path: String) {
+        applied.remove(path)
+        undoStack.removeAll { it.path == path }
+    }
+
+    private fun applyUndo(step: Pes13Undo) {
         val current = editsFor(step.path)
         val next = when (step.field) {
             Pes13Undo.Field.ABILITY -> {
@@ -355,7 +375,6 @@ class Pes13Session(val layout: Pes13Layout) {
             Pes13Undo.Field.CLUB -> current.copy(clubValue = null)
         }
         if (next.isEmpty) applied.remove(step.path) else applied[step.path] = next
-        return step.label
     }
 
     fun revertAll() {

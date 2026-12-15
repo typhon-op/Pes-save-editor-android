@@ -49,6 +49,29 @@ object ExportArchiveBuilder {
     fun fileName(game: PesGame, masterLeague: Boolean): String =
         "${gameTag(game)}_${if (masterLeague) "ML" else "BAL"}_Export.zip"
 
+    /**
+     * Name of an export that holds several applied careers.
+     *
+     * One career keeps the existing ML/BAL name. A mixed batch is `PES2018_ML-BAL_Export.zip`;
+     * two or more careers of one mode add the count (`PES2017_ML2_Export.zip`). The combined
+     * name is never the same as a single-career export name, so a combined file cannot silently
+     * overwrite a single-career export.
+     */
+    fun combinedFileName(
+        game: PesGame,
+        hasMasterLeague: Boolean,
+        hasBecomeALegend: Boolean,
+        count: Int
+    ): String {
+        if (count <= 1) return fileName(game, hasMasterLeague)
+        val suffix = when {
+            hasMasterLeague && hasBecomeALegend -> "ML-BAL"
+            hasMasterLeague -> "ML$count"
+            else -> "BAL$count"
+        }
+        return "${gameTag(game)}_${suffix}_Export.zip"
+    }
+
     /** `Download/PES2017` or `Download/PES2018`, the folder the ZIP is written to. */
     fun folder(game: PesGame): String = "Download/${gameTag(game)}"
 

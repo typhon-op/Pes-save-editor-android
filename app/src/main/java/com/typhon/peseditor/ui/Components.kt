@@ -579,62 +579,6 @@ fun StatusBadge(text: String, color: Color) {
 }
 
 /**
- * The technical notes accordion. It starts collapsed, keeps every line of its [body], and keeps
- * its open state across a rotation because the flag is remembered with the screen.
- */
-@Composable
-fun TechnicalNotesCard(body: String, accent: Color) {
-    val pal = LocalPalette.current
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { expanded = !expanded }
-                .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconBadge(FootballIcon.NOTES, accent)
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "TECHNICAL NOTES & VERIFICATION",
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 10.sp),
-                color = pal.text,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                if (expanded) "HIDE" else "SHOW",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = accent
-            )
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(11.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val s = w * 0.14f
-                    if (expanded) {
-                        drawLine(accent, Offset(0f, h * 0.7f), Offset(w * 0.5f, h * 0.25f), s, StrokeCap.Round)
-                        drawLine(accent, Offset(w * 0.5f, h * 0.25f), Offset(w, h * 0.7f), s, StrokeCap.Round)
-                    } else {
-                        drawLine(accent, Offset(0f, h * 0.3f), Offset(w * 0.5f, h * 0.75f), s, StrokeCap.Round)
-                        drawLine(accent, Offset(w * 0.5f, h * 0.75f), Offset(w, h * 0.3f), s, StrokeCap.Round)
-                    }
-                }
-            }
-        }
-        if (expanded) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                body,
-                style = MaterialTheme.typography.bodySmall,
-                color = pal.textMuted
-            )
-        }
-    }
-}
-
-/**
  * The bottom action dock: a frosted dark strip that stays anchored under the scrolling content.
  * It pads itself above the keyboard so it never covers an input.
  */

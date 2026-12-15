@@ -131,27 +131,38 @@ fun TyphonRoot(
                         if (!state.isLoaded) {
                             KickoffCard(state, Modifier.fillMaxWidth())
                             Spacer(Modifier.height(10.dp))
-                        }
-                        if (portrait) {
-                            TransferCard(state, Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(10.dp))
-                            if (layout.showSalary) {
-                                SalaryCard(state, Modifier.fillMaxWidth())
-                            } else {
-                                SalaryNoticeCard(state, Modifier.fillMaxWidth())
-                            }
                         } else {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                TransferCard(state, Modifier.weight(1f))
+                            CareerManagerCard(state)
+                            Spacer(Modifier.height(10.dp))
+                        }
+                        val activeCareer = state.activeCareer
+                        val showMl = !state.isLoaded || activeCareer == null || activeCareer.isMasterLeague
+                        val showBal = !state.isLoaded || activeCareer == null || !activeCareer.isMasterLeague
+                        if (showMl) {
+                            if (portrait) {
+                                TransferCard(state, Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(10.dp))
                                 if (layout.showSalary) {
-                                    SalaryCard(state, Modifier.weight(1f))
+                                    SalaryCard(state, Modifier.fillMaxWidth())
                                 } else {
-                                    SalaryNoticeCard(state, Modifier.weight(1f))
+                                    SalaryNoticeCard(state, Modifier.fillMaxWidth())
+                                }
+                            } else {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    TransferCard(state, Modifier.weight(1f))
+                                    if (layout.showSalary) {
+                                        SalaryCard(state, Modifier.weight(1f))
+                                    } else {
+                                        SalaryNoticeCard(state, Modifier.weight(1f))
+                                    }
                                 }
                             }
+                            Spacer(Modifier.height(10.dp))
                         }
-                        Spacer(Modifier.height(10.dp))
-                        FocusCard(state, Modifier.fillMaxWidth())
+                        if (showBal) {
+                            FocusCard(state, Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(10.dp))
+                        }
                         AnimatedVisibility(
                             visible = state.lastExport != null,
                             enter = fadeIn(tween(220)) + expandVertically(tween(220)),
@@ -162,8 +173,6 @@ fun TyphonRoot(
                                 ExportCard(state, onShareExport, onOpenExport)
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                        TechnicalNotesCard(NOTES_NATIVE, accent = pal.accentAlt)
                         Spacer(Modifier.height(10.dp))
                         StorageCard(state, pes13)
                     }
@@ -902,7 +911,7 @@ private fun BottomBar(state: BudgetState) {
                     icon = FootballIcon.UNDO
                 )
                 ActionButton(
-                    "Revert",
+                    "Revert all",
                     { state.revert() },
                     accent = pal.textMuted,
                     enabled = state.isLoaded && state.hasUnsaved,
@@ -1162,27 +1171,3 @@ private fun StateValueRow(label: String, value: Long?, color: Color) {
 }
 
 private fun formatMoney(value: Long): String = "%,d".format(value)
-
-/**
- * Every verification detail of the PES 2017 and PES 2018 workspace, kept in one collapsed
- * accordion so the normal editing screen stays short.
- */
-private const val NOTES_NATIVE =
-    "Transfer budget: PES 2018 u32 BE at 0xA3E46C, PES 2017 u32 BE at 0x867968, in hundreds of " +
-        "save units. Salary budget: the game shows the salary cap minus the squad's wages, so the " +
-        "editor writes the cap (PES 2018 0xA3E47C, PES 2017 0x867980). The wage arithmetic was " +
-        "proven on real saves where only the cap moved.\n\n" +
-        "Focus points: PES 2018 u8 at 0xA3E461 with the pool at 0xA3E462; PES 2017 u8 at 0x9BCBE5 " +
-        "with the pool at 0x9BCBE6. The seven area counters sit just before the two zero bytes. " +
-        "The field is one unsigned byte, so it holds 0 to 255; 21 was the pool of the supplied " +
-        "saves, not a limit of the game. The editor offers 0 to 100 and raises the pool byte when " +
-        "the points left plus the points already spent no longer fit in it, so the block stays " +
-        "consistent. No area counter is changed.\n\n" +
-        "Currency: a fixed display factor, never a live rate. PES 2017 and PES 2018 use EUR 1.0x, " +
-        "USD 1.0x, GBP 0.7x, BRL 4.0x and JPY 130.0x. The stored words never change when the " +
-        "currency changes, and a value that cannot be shown exactly is refused, never rounded. " +
-        "The save holds no currency field, so the choice is yours and is stored per game.\n\n" +
-        "Export: only the edited words may differ; every other byte, the payload size and every " +
-        "other archive entry are compared before the file is offered. The export is re-imported " +
-        "and the edited values are read back. In-game acceptance of an edited save was not tested " +
-        "on a console or emulator for this build."
