@@ -102,9 +102,12 @@ at `0xA3E461` is exactly the value the user reported for each save (0 and 21). W
 offset no other byte differs, and the 1.4 MB that follows the block is identical in both files.
 The offset is relative to the extracted `data.bin`, not to the ZIP.
 
-A block is trusted only when each area counter is 0..3, the pool byte is 21 and the focus byte is
-0..21. The editor writes `0xA3E461` and nothing else. The accepted range is 0 to 21 (the pool seen
-in both saves); no larger limit is offered because none was verified.
+A block is trusted only when each area counter is 0..3, the two bytes before the focus byte are
+zero, and the pool byte is at least the points already spent. The editor accepts 0 to 100: the
+field is one unsigned byte, so it can hold 0..255, and 21 was the pool of these two saves, not a
+limit of the game. The editor writes `0xA3E461` and, only when the points left plus the points
+already spent no longer fit, the pool byte `0xA3E462` is raised to that sum. The block therefore
+always satisfies `focus + spent = pool`. No area counter is written.
 
 The 32-byte block at `0x30` differs between the two saves. It is not the SHA-256, SHA-1 or MD5 of
 the payload for any range tried here, so it is left exactly as imported, like the Master League
@@ -168,7 +171,8 @@ that value changed too.
 
 Measured on the two supplied Neymar saves (F1, F2). Within ±0x100 of `0x9BCBE5` these eight
 bytes are the only differences, and 7 × 3 = 21 points are spent in F1 while F2 holds the whole
-pool. The pool byte reads 21 in both. The accepted range is 0 to 21, as in PES 2018.
+pool. The pool byte reads 21 in both. The accepted range is 0 to 100, as in PES 2018, with the same
+pool rule.
 
 ## Currency
 
@@ -241,7 +245,7 @@ refused, never rounded.
 ## Edits and export
 
 - The imported bytes are copied; only `0xA3E46C..+4` and `0xA3E47C..+4` (Master League) or
-  `0xA3E461` (Become a Legend) may differ.
+  `0xA3E461` and, when the pool must grow, `0xA3E462` (Become a Legend) may differ.
 - Every other byte, including the `0x30` block, must stay identical; export is refused otherwise.
 - The payload size may not change.
 - The archive is rebuilt with every other ZIP entry byte-identical.

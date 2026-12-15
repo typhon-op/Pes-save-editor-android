@@ -270,7 +270,9 @@ class Pes2017Test {
         assertEquals(0x9BCBE5, BalFocus.PES2017.focusOffset)
         assertEquals(0x9BCBE6, BalFocus.PES2017.totalOffset)
         assertEquals(0x9BCBDC, BalFocus.PES2017.allocationOffset)
-        assertEquals(21, BalFocus.PES2017.max)
+        // The editor offers 0 to 100 in both games; 21 was the pool of these saves.
+        assertEquals(100, BalFocus.PES2017.max)
+        assertEquals(100, BalFocus.PES2018.max)
     }
 
     @Test
@@ -290,33 +292,71 @@ class Pes2017Test {
     }
 
     @Test
-    fun `a focus edit writes one byte and survives export and re-import`() {
+    fun `a focus edit writes the focus byte and the pool and survives export and re-import`() {
         val backup = open("bal-f1.zip")
         val pkg = legend(backup)
         val edited = pkg.bytes.copyOf()
         assertTrue(BalFocus.PES2017.write(edited, 7))
-        assertEquals(listOf(BalFocus.OFFSET_2017), changedOffsets(pkg.bytes, edited))
-        assertEquals(7, BalFocus.PES2017.read(edited)!!.focusPoints)
-        assertEquals(21, BalFocus.PES2017.read(edited)!!.allocated)
+        // 7 left plus 21 spent no longer fits the pool of 21, so the pool is raised to 28.
+        assertEquals(
+            listOf(BalFocus.OFFSET_2017, BalFocus.TOTAL_OFFSET_2017),
+            changedOffsets(pkg.bytes, edited)
+        )
+        val read = BalFocus.PES2017.read(edited)!!
+        assertEquals(7, read.focusPoints)
+        assertEquals(21, read.allocated)
+        assertEquals(28, read.total)
+        assertTrue(read.consistent)
 
         val exported = backup.rebuild(mapOf(pkg.dataPath to edited))
         val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
         val rebuilt = again.packageFor(pkg.dataPath)!!
         assertEquals(7, BalFocus.PES2017.read(rebuilt.bytes)!!.focusPoints)
-        assertEquals(listOf(BalFocus.OFFSET_2017), changedOffsets(pkg.bytes, rebuilt.bytes))
+        assertEquals(
+            listOf(BalFocus.OFFSET_2017, BalFocus.TOTAL_OFFSET_2017),
+            changedOffsets(pkg.bytes, rebuilt.bytes)
+        )
         // The PES 2018 offsets do not describe this file.
         assertNull(BalFocus.PES2018.read(pkg.bytes))
     }
 
     @Test
-    fun `a focus value above the verified pool is refused`() {
+    fun `21 22 50 99 and 100 are editable in PES 2017 and survive export`() {
+        for (wanted in listOf(21, 22, 50, 99, 100)) {
+            val backup = open("bal-f2.zip")
+            val pkg = legend(backup)
+            val edited = pkg.bytes.copyOf()
+            val start = BalFocus.PES2017.read(pkg.bytes)!!
+            assertTrue("$wanted was refused", BalFocus.PES2017.write(edited, wanted))
+            val read = BalFocus.PES2017.read(edited)!!
+            assertEquals(wanted, read.focusPoints)
+            assertEquals(0, read.allocated)
+            assertEquals(wanted, read.total)
+            assertTrue(read.consistent)
+
+            val expected = buildList {
+                if (wanted != start.focusPoints) add(BalFocus.OFFSET_2017)
+                if (wanted > start.total) add(BalFocus.TOTAL_OFFSET_2017)
+            }
+            assertEquals(expected, changedOffsets(pkg.bytes, edited))
+
+            val exported = backup.rebuild(mapOf(pkg.dataPath to edited))
+            val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
+            val rebuilt = again.packageFor(pkg.dataPath)!!
+            assertEquals(wanted, BalFocus.PES2017.read(rebuilt.bytes)!!.focusPoints)
+            assertEquals(expected, changedOffsets(pkg.bytes, rebuilt.bytes))
+        }
+    }
+
+    @Test
+    fun `a focus value above the new maximum is refused`() {
         val payload = legend(open("bal-f1.zip")).bytes.copyOf()
-        assertFalse(BalFocus.PES2017.write(payload, 22))
+        assertFalse(BalFocus.PES2017.write(payload, 101))
         assertFalse(BalFocus.PES2017.write(payload, 255))
         assertFalse(BalFocus.PES2017.write(payload, -1))
         assertEquals(0, BalFocus.PES2017.read(payload)!!.focusPoints)
-        assertTrue(BalFocus.PES2017.write(payload, 21))
-        assertEquals(21, BalFocus.PES2017.read(payload)!!.focusPoints)
+        assertTrue(BalFocus.PES2017.write(payload, 100))
+        assertEquals(100, BalFocus.PES2017.read(payload)!!.focusPoints)
     }
 
     // ------------------------------------------------------------ wrong game

@@ -103,29 +103,67 @@ class BalFocusTest {
     // -------------------------------------------------------------------- editing
 
     @Test
-    fun `a valid edit writes exactly one byte and reads back`() {
+    fun `a valid edit writes the focus byte and keeps the pool consistent`() {
         val pkg = legend(open("focus-0.zip"))
         val edited = pkg.bytes.copyOf()
         assertTrue(BalFocus.write(edited, 7))
-        assertEquals(listOf(BalFocus.OFFSET), changedOffsets(pkg.bytes, edited))
-        assertEquals(7, BalFocus.read(edited)!!.focusPoints)
-        // The pool and the per-area counters are untouched.
-        assertEquals(21, BalFocus.read(edited)!!.allocated)
-        assertEquals(21, BalFocus.read(edited)!!.total)
+        // 7 left plus 21 already spent no longer fits the pool of 21, so the pool is raised.
+        assertEquals(listOf(BalFocus.OFFSET, BalFocus.TOTAL_OFFSET), changedOffsets(pkg.bytes, edited))
+        val read = BalFocus.read(edited)!!
+        assertEquals(7, read.focusPoints)
+        assertEquals(21, read.allocated)
+        assertEquals(28, read.total)
+        assertTrue(read.consistent)
     }
 
     @Test
-    fun `values above the verified maximum are refused`() {
+    fun `values above the new maximum are refused`() {
         val payload = legend(open("focus-0.zip")).bytes.copyOf()
         assertFalse(BalFocus.write(payload, BalFocus.MAX + 1))
         assertFalse(BalFocus.write(payload, 255))
         assertFalse(BalFocus.write(payload, -1))
         assertEquals(0, BalFocus.read(payload)!!.focusPoints)
         assertTrue(BalFocus.write(payload, BalFocus.MAX))
-        assertEquals(21, BalFocus.read(payload)!!.focusPoints)
+        val read = BalFocus.read(payload)!!
+        assertEquals(100, read.focusPoints)
+        assertEquals(121, read.total)
+        assertTrue(read.consistent)
         // A payload without the verified block is refused, not guessed.
         assertFalse(BalFocus.write(ByteArray(16), 5))
         assertNull(BalFocus.read(ByteArray(16)))
+    }
+
+    @Test
+    fun `21 22 50 99 and 100 are editable and survive export and re-import`() {
+        for (wanted in listOf(21, 22, 50, 99, 100)) {
+            val backup = open("focus-21.zip")
+            val pkg = legend(backup)
+            val edited = pkg.bytes.copyOf()
+            val start = BalFocus.read(pkg.bytes)!!
+            assertTrue("$wanted was refused", BalFocus.write(edited, wanted))
+            val read = BalFocus.read(edited)!!
+            assertEquals(wanted, read.focusPoints)
+            assertEquals(0, read.allocated)
+            assertEquals(wanted, read.total)
+            assertTrue(read.consistent)
+            // The focus byte moves when the value changes; the pool only when it must grow.
+            val expected = buildList {
+                if (wanted != start.focusPoints) add(BalFocus.OFFSET)
+                if (wanted > start.total) add(BalFocus.TOTAL_OFFSET)
+            }
+            assertEquals(
+                "$wanted changed unexpected bytes",
+                expected,
+                changedOffsets(pkg.bytes, edited)
+            )
+
+            val exported = backup.rebuild(mapOf(pkg.dataPath to edited))
+            val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
+            val rebuilt = again.packageFor(pkg.dataPath)!!
+            assertEquals(wanted, BalFocus.read(rebuilt.bytes)!!.focusPoints)
+            assertEquals(wanted, BalFocus.read(rebuilt.bytes)!!.total)
+            assertEquals(expected, changedOffsets(pkg.bytes, rebuilt.bytes))
+        }
     }
 
     @Test
@@ -174,7 +212,8 @@ class BalFocusTest {
             assertArrayEquals("entry ${before.name} changed", before.bytes, after.bytes)
         }
         val rebuilt = again.packageFor(pkg.dataPath)!!.bytes
-        assertEquals(listOf(BalFocus.OFFSET), changedOffsets(pkg.bytes, rebuilt))
+        // 12 left plus 21 spent needs a pool of 33, so the pool byte moves with the value.
+        assertEquals(listOf(BalFocus.OFFSET, BalFocus.TOTAL_OFFSET), changedOffsets(pkg.bytes, rebuilt))
         // The opaque 32-byte block the title writes at 0x30 is carried over untouched.
         assertArrayEquals(
             pkg.bytes.copyOfRange(NativeFormat.INTEGRITY_OFFSET, NativeFormat.INTEGRITY_OFFSET + NativeFormat.INTEGRITY_SIZE),

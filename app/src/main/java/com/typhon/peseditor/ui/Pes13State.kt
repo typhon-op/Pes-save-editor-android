@@ -12,10 +12,10 @@ import com.typhon.peseditor.pes13.Pes13ExportResult
 import com.typhon.peseditor.pes13.Pes13FolderReader
 import com.typhon.peseditor.pes13.Pes13FolderWriter
 import com.typhon.peseditor.pes13.Pes13Layout
-import com.typhon.peseditor.pes13.Pes13MoneyTable
 import com.typhon.peseditor.pes13.Pes13Format
 import com.typhon.peseditor.pes13.Pes13Save
 import com.typhon.peseditor.pes13.Pes13Session
+import com.typhon.peseditor.pes13.Pes13TreeFile
 import com.typhon.peseditor.save.Pes13Currency
 import com.typhon.peseditor.pes13.SafFolder
 import kotlinx.coroutines.CoroutineScope
@@ -75,9 +75,7 @@ class Pes13State(
         currency = next
         currencySource = CurrencySource.SELECTED
         currencies.choose(next)
-        // Every draft was typed in the old currency, so they are dropped rather than misread.
-        moneyDrafts = emptyMap()
-        moneyValueDraft = ""
+        // The club draft was typed in the old currency, so it is dropped rather than misread.
         clubDraft = ""
         banner = "Currency set to ${next.displayName}. The stored values are unchanged."
     }
@@ -116,18 +114,14 @@ class Pes13State(
     /** Draft text, keyed by ability index. */
     var abilityDrafts by mutableStateOf(mapOf<Int, String>())
         private set
-    var moneyDrafts by mutableStateOf(mapOf<Int, String>())
-        private set
     var clubDraft by mutableStateOf("")
         private set
-    var moneyIndexDraft by mutableStateOf("")
-    var moneyValueDraft by mutableStateOf("")
 
     val isLoaded: Boolean get() = session != null
     val hasChanges: Boolean get() = session?.hasChanges == true
 
     val draftsPending: Boolean
-        get() = abilityDrafts.isNotEmpty() || moneyDrafts.isNotEmpty() || clubDraft.isNotBlank()
+        get() = abilityDrafts.isNotEmpty() || clubDraft.isNotBlank()
 
     val hasUnsaved: Boolean get() = hasChanges || draftsPending
 
@@ -173,7 +167,6 @@ class Pes13State(
         this.session = Pes13Session(layout)
         this.sourceLabel = label
         this.abilityDrafts = emptyMap()
-        this.moneyDrafts = emptyMap()
         this.clubDraft = ""
         this.exportResult = null
         this.exportNote = null
@@ -211,47 +204,6 @@ class Pes13State(
         clubDraft = text.filter { it.isDigit() }.take(18)
     }
 
-    /**
-     * Adds a money draft. The field holds the value as the game shows it in the selected
-     * currency; it is converted back to the Euro reference before it is kept. A value the
-     * currency cannot show exactly, or one outside the verified range, is refused.
-     */
-    fun addMoneyDraft() {
-        val record = moneyIndexDraft.trim().toIntOrNull()
-        val displayed = moneyValueDraft.trim().toLongOrNull()
-        val table = mlSave?.moneyTable
-        if (table == null) {
-            lastError = "Import a Master League folder to edit money values."
-            return
-        }
-        if (record == null || record !in 0 until table.count) {
-            lastError = "The record must be 0 to ${table.count - 1}."
-            return
-        }
-        if (!currencyKnown) {
-            lastError = "Select the currency first. The PES 2013 save holds no currency field."
-            return
-        }
-        val value = displayed?.let { currency.referenceOrNull(it) }
-        if (value == null) {
-            lastError = "Enter the value in ${currency.displayName} that the game shows. " +
-                (if (currency.numerator == 1L) "" else "It must be a multiple of ${currency.numerator}. ")
-            return
-        }
-        if (!table.isAcceptable(value)) {
-            lastError = "The value must be 0 to ${shown(Pes13MoneyTable.MAX_GAME_VALUE) ?: "—"} " +
-                "${currency.code}, the largest this game can hold."
-            return
-        }
-        moneyDrafts = moneyDrafts + (record to value.toString())
-        moneyIndexDraft = ""
-        moneyValueDraft = ""
-    }
-
-    fun removeMoneyDraft(record: Int) {
-        moneyDrafts = moneyDrafts - record
-    }
-
     /** Applies every draft to the working session. All or nothing. */
     fun saveChanges() {
         val session = session ?: run {
@@ -279,20 +231,6 @@ class Pes13State(
         abilityDrafts = emptyMap()
 
         val moneyPath = mlPath
-        for ((record, text) in moneyDrafts.entries.toList()) {
-            val value = text.trim().toLongOrNull()
-            if (value == null || moneyPath == null) {
-                lastError = "Money record $record is not a value the save can hold."
-                return
-            }
-            val issue = session.setMoney(moneyPath, record, value)
-            if (issue != null) {
-                lastError = issue
-                return
-            }
-            moneyDrafts = moneyDrafts - record
-        }
-
         if (clubDraft.isNotBlank()) {
             val displayed = clubDraft.trim().toLongOrNull()
             val reference = displayed?.let { currency.referenceOrNull(it) }
@@ -340,7 +278,6 @@ class Pes13State(
     fun revertAll() {
         session?.revertAll()
         abilityDrafts = emptyMap()
-        moneyDrafts = emptyMap()
         clubDraft = ""
         exportResult = null
         exportNote = null
@@ -377,8 +314,13 @@ class Pes13State(
             val result = session.verifyExport(written)
             exportResult = result
 
+            // The written folder is read back under the same relative paths as the imported
+            // one, so the re-import check compares like with like.
             val reimported = runCatching {
-                Pes13Detect.detect(reader.readAll(label), label)
+                val again = reader.readAll(label).map { entry ->
+                    Pes13TreeFile(entry.path.removePrefix("$label/"), entry.bytes)
+                }
+                Pes13Detect.detect(again, label)
             }.getOrElse { error ->
                 reimportIssues = listOf(error.message ?: "The exported folder could not be imported again.")
                 null

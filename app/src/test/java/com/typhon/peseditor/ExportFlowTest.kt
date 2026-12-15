@@ -203,7 +203,11 @@ class ExportFlowTest {
                 saveType = NativeSaveType.BECOME_A_LEGEND,
                 dataPath = pkg.dataPath,
                 original = pkg.bytes,
-                allowed = listOf(format.focusOffset until format.focusOffset + 1),
+                // The pool byte may be raised with the value, so both bytes are allowed.
+                allowed = listOf(
+                    format.focusOffset until format.focusOffset + 1,
+                    format.totalOffset until format.totalOffset + 1
+                ),
                 focus = format,
                 expectedFocus = wanted
             )
@@ -214,7 +218,9 @@ class ExportFlowTest {
             assertEquals(NativeSaveType.BECOME_A_LEGEND, again.saveType)
             assertEquals(wanted, format.read(again.bytes)!!.focusPoints)
             assertEquals(start.allocated, format.read(again.bytes)!!.allocated)
-            assertEquals(start.total, format.read(again.bytes)!!.total)
+            // The pool is raised only when the points left plus the points spent need it.
+            assertEquals(maxOf(start.total, wanted + start.allocated), format.read(again.bytes)!!.total)
+            assertTrue(format.read(again.bytes)!!.consistent)
             // The original package still holds its imported value.
             assertEquals(start.focusPoints, format.read(legend(open(resource(path), "legend.zip")).bytes)!!.focusPoints)
         }

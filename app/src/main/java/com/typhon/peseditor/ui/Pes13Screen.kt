@@ -97,16 +97,8 @@ private fun FolderCard(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "Select your KONAMI save folder. Typhon clones the full directory safely in memory " +
-                "and never overwrites your original files.",
-            style = MaterialTheme.typography.bodySmall,
-            color = pal.textMuted
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "PES 2013 on Android is the PC version. Its save is a folder, not a ZIP package. The " +
-                "editor keeps every file and every subfolder, works on a copy, and never writes to " +
-                "the folder you picked.",
+            "Select your KONAMI save folder. Typhon works on a copy and never overwrites your " +
+                "original files.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
@@ -121,6 +113,12 @@ private fun FolderCard(
                 enabled = state.canExport, compact = portrait, icon = FootballIcon.EXPORT
             )
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "The exported folder must be copied back to Documents/KONAMI so the game finds it.",
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
         Spacer(Modifier.height(8.dp))
         Text(
             if (state.sourceLabel != null) {
@@ -183,9 +181,7 @@ private fun CurrencyCard13(state: Pes13State) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "Euro 1.0x · Dollar 1.0x · Pound 1.0x · Yen 100.0x. The choice is stored for PES 2013 " +
-                "only and used next time. The save holds no currency field, so nothing is detected: " +
-                "the currency is your choice, not a claim about the file.",
+            "Your choice is saved for PES 2013 and used next time.",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
         )
@@ -211,7 +207,7 @@ private fun FilesCard(layout: Pes13Layout?) {
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "${row.size} bytes · ${row.sha256.take(12)}…",
+                            "${row.size} bytes",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                             color = pal.textFaint,
                             maxLines = 1
@@ -262,20 +258,20 @@ private fun MasterLeagueCard(state: Pes13State) {
         val clubReference = club?.takeIf { it % Pes13Format.MONEY_SCALE == 0L }
             ?.div(Pes13Format.MONEY_SCALE)
         Text(
-            "CLUB VALUE · 64-bit word at 0x%X".format(Pes13Format.CLUB_VALUE_ML),
+            "CLUB VALUE",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = pal.textMuted
         )
         Spacer(Modifier.height(4.dp))
         if (club == null) {
             Text(
-                "The club value word is not readable in this save, so it is not offered.",
+                "The club value is not readable in this save, so it is not offered.",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.textMuted
             )
         } else {
             Text(
-                "Stored ${number(club)} · shown ${shownText(state, clubReference)}",
+                "In the game: ${shownText(state, clubReference)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.text
             )
@@ -285,7 +281,7 @@ private fun MasterLeagueCard(state: Pes13State) {
                     label = if (state.currencyKnown) {
                         "New club value (${state.currency.code})"
                     } else {
-                        "New club value (stored)"
+                        "New club value"
                     },
                     value = state.clubDraft,
                     enabled = state.isLoaded && state.currencyKnown,
@@ -297,83 +293,10 @@ private fun MasterLeagueCard(state: Pes13State) {
             Spacer(Modifier.height(4.dp))
             Text(
                 if (state.currencyKnown) {
-                    "The value you type is what the game shows. Typhon converts it back to the " +
-                        "stored word exactly; a value that cannot be shown exactly is refused."
+                    "Enter the club value you want in the game."
                 } else {
-                    "Select a currency above to enter the value the game shows. Until then the " +
-                        "stored word is shown unchanged."
+                    "Select a currency above to enter the value the game shows."
                 },
-                style = MaterialTheme.typography.labelSmall,
-                color = pal.textFaint
-            )
-        }
-
-        Spacer(Modifier.height(10.dp))
-        val table = save.moneyTable
-        Text(
-            "PLAYER MONEY · 1500 records, u64 at 0x%X, stored = game value x %d".format(
-                Pes13Format.MONEY_BASE, Pes13Format.MONEY_SCALE
-            ),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = pal.textMuted
-        )
-        Spacer(Modifier.height(4.dp))
-        if (table == null) {
-            Text(
-                "The money table at 0x%X does not have the verified shape in this save.".format(Pes13Format.MONEY_BASE),
-                style = MaterialTheme.typography.bodySmall,
-                color = pal.textMuted
-            )
-        } else {
-            Text(
-                "Game values in the imported file: record 1 = ${shownText(state, table.gameValue(1))}, " +
-                    "record 2 = ${shownText(state, table.gameValue(2))}.",
-                style = MaterialTheme.typography.bodySmall,
-                color = pal.text
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                P13Input(
-                    label = "Record",
-                    value = state.moneyIndexDraft,
-                    enabled = state.isLoaded,
-                    accent = pal.accentAlt,
-                    modifier = Modifier.weight(0.5f),
-                    onChange = { state.moneyIndexDraft = it.filter { c -> c.isDigit() }.take(4) }
-                )
-                P13Input(
-                    label = if (state.currencyKnown) {
-                        "New value (${state.currency.code})"
-                    } else {
-                        "New game value"
-                    },
-                    value = state.moneyValueDraft,
-                    enabled = state.isLoaded && state.currencyKnown,
-                    accent = pal.accentAlt,
-                    modifier = Modifier.weight(1f),
-                    onChange = { state.moneyValueDraft = it.filter { c -> c.isDigit() }.take(12) }
-                )
-                ActionButton(
-                    "Add", state::addMoneyDraft, accent = pal.accentAlt, compact = true,
-                    enabled = state.isLoaded && state.currencyKnown
-                )
-            }
-            for ((record, text) in state.moneyDrafts) {
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Record $record → ${shownText(state, text.toLongOrNull())}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = pal.accentAlt,
-                        modifier = Modifier.weight(1f)
-                    )
-                    ActionButton("Remove", { state.removeMoneyDraft(record) }, accent = pal.textMuted, compact = true)
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Evidence: on the supplied ML01.bin 1499 of 1500 records are non-zero and all 1499 " +
-                    "divide by 100 with no remainder; the same bytes in BL01.bin do not divide by 100. " +
-                    "The PC editor divides by 100 to show the value and multiplies by 100 to store it.",
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textFaint
             )
@@ -417,9 +340,7 @@ private fun LegendCard(state: Pes13State) {
             return@GlassPanel
         }
         Text(
-            "${Pes13Attributes.all.size} values at 0x%X, kept in sync across %d copies. ".format(
-                Pes13Format.ABILITY_BASE, block.count
-            ) + "Range 1 to 99. Bit 7 of each byte is a position flag and is never changed.",
+            "Set the player's values. Range 1 to 99.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
@@ -453,15 +374,6 @@ private fun LegendCard(state: Pes13State) {
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Evidence: the same 26-byte layout appears in EDIT.bin player records at +0x7A " +
-                "(stride 0xE4) and at 0x3402 here, with both flag bytes and the gap byte at the same " +
-                "relative positions. The supplied BL01.bin reads 85 46 76 82 81 / 77 86 86 83 / " +
-                "77 81 … at 0x3402.",
-            style = MaterialTheme.typography.labelSmall,
-            color = pal.textFaint
-        )
     }
 }
 
@@ -503,12 +415,25 @@ private fun ExportCard13(state: Pes13State) {
 
 /** Every verification detail of the PES 2013 workspace, kept in one collapsed accordion. */
 private const val NOTES_13 =
-    "The encryption, the CRCs, the header, the ability values, the Master League money table " +
-        "and the club value word were measured on the supplied KONAMI folder. No edited save was " +
-        "loaded in the PES 2013 Android port, so in-game acceptance is not claimed. The focus " +
-        "points, contracts, wages and growth type are not offered: the supplied files do not " +
-        "prove their offsets, and a guessed offset would damage the career. The currency is a " +
-        "display rule chosen in this workspace, not a field of the save."
+    "Save layout: magic 00 00 73 F5, type byte at 0x308, declared body size at 0x30C, body " +
+        "CRC-16/CCITT at 0x304 and header CRC at 0x306. The body and the header are XORed with " +
+        "an LCG keystream seeded from those CRCs. On the supplied ML01.bin, BL01.bin, EDIT.bin " +
+        "and OPTION.bin, decrypt then encrypt returns the exact original bytes, and an edited " +
+        "save differs from the original only in the edited field and the two CRC words.\n\n" +
+        "Become a Legend abilities: 23 values in a 26-byte record at 0x3402, kept in sync across " +
+        "every exact copy (0x3402, 0x342E, 0x56E2, 0x570E and 0x88193A in the supplied BL01.bin). " +
+        "Bit 7 of each byte is a position flag and is never changed. The same 26-byte layout " +
+        "appears in EDIT.bin player records at +0x7A with stride 0xE4.\n\n" +
+        "Master League club value: one signed 64-bit word at 0x1B7904, in stored units of 1/100. " +
+        "The Master League player money table (1500 records of 72 bytes at 0x7207C4, stored = " +
+        "game value x 100) is still parsed and verified, but it is no longer offered for editing.\n\n" +
+        "Currency: a display rule chosen in this workspace, not a field of the save. PES 2013 " +
+        "uses EUR 1.0x, USD 1.0x, GBP 1.0x and JPY 100.0x.\n\n" +
+        "Export: the complete folder is written, read back and imported again. Every file that " +
+        "was not edited must keep its exact bytes. No edited save was loaded in the PES 2013 " +
+        "Android port for this build, so in-game acceptance is not claimed. The focus points, " +
+        "contracts, wages and growth type are not offered: the supplied files do not prove their " +
+        "offsets, and a guessed offset would damage the career."
 
 /** The bottom action dock of the PES 2013 workspace. */
 @Composable

@@ -41,7 +41,7 @@ data class AppTheme(
 }
 
 /**
- * The three football palettes. Pitch Emerald is the default. There is no fourth theme.
+ * The six football palettes. Pitch Emerald is the default.
  *
  * Each one is a night-match palette: a very dark background, a brighter panel layer for the
  * cards, and two accents. The text colours keep a high contrast against every panel.
@@ -99,8 +99,66 @@ object Themes {
         textFaint = Color(0xFF96797C)
     )
 
-    /** The three themes, in the order the switcher shows them. */
-    val all = listOf(pitchEmerald, championsNight, derbyCrimson)
+    /** Deep navy, stadium white and championship gold: a World Cup final under lights. */
+    val worldCupNight = AppTheme(
+        id = "world_cup_night",
+        name = "World Cup Night",
+        background = Color(0xFF050B1C),
+        backgroundAlt = Color(0xFF08122B),
+        surface = Color(0xFF0C1834),
+        panel = Color(0xFF102040),
+        panelHigh = Color(0xFF16294F),
+        border = Color(0xFF2C4670),
+        accent = Color(0xFFF2C14E),
+        accentAlt = Color(0xFFE9F1FF),
+        text = Color(0xFFF3F7FF),
+        textMuted = Color(0xFFB4C4DE),
+        textFaint = Color(0xFF7E90AE)
+    )
+
+    /** Dark graphite with electric blue light beams and bright white pitch lines. */
+    val stadiumLights = AppTheme(
+        id = "stadium_lights",
+        name = "Stadium Lights",
+        background = Color(0xFF0A0C0F),
+        backgroundAlt = Color(0xFF101418),
+        surface = Color(0xFF151A20),
+        panel = Color(0xFF1A2028),
+        panelHigh = Color(0xFF212932),
+        border = Color(0xFF33404E),
+        accent = Color(0xFF3FA9FF),
+        accentAlt = Color(0xFFEAF6FF),
+        text = Color(0xFFF2F7FC),
+        textMuted = Color(0xFFAEBECD),
+        textFaint = Color(0xFF7A8B9B)
+    )
+
+    /** Black panels, championship gold and warm amber: the trophy room. */
+    val legendaryGold = AppTheme(
+        id = "legendary_gold",
+        name = "Legendary Gold",
+        background = Color(0xFF0B0906),
+        backgroundAlt = Color(0xFF131009),
+        surface = Color(0xFF181410),
+        panel = Color(0xFF201A12),
+        panelHigh = Color(0xFF2A2216),
+        border = Color(0xFF4E3E22),
+        accent = Color(0xFFE7B84B),
+        accentAlt = Color(0xFFFF9E3D),
+        text = Color(0xFFFFF7E8),
+        textMuted = Color(0xFFD6C3A0),
+        textFaint = Color(0xFF9C8A6C)
+    )
+
+    /** The six themes, in the order the switcher shows them. */
+    val all = listOf(
+        pitchEmerald,
+        championsNight,
+        derbyCrimson,
+        worldCupNight,
+        stadiumLights,
+        legendaryGold
+    )
 
     val default = pitchEmerald
 
@@ -108,6 +166,12 @@ object Themes {
 }
 
 val LocalPalette = staticCompositionLocalOf { Themes.default }
+
+/**
+ * The accent of the selected game: blue for PES 2017, red for PES 2018, green for PES 2013.
+ * The theme keeps the atmosphere; this accent marks the workspace.
+ */
+val LocalGameAccent = staticCompositionLocalOf { Color(0xFF2BE07F) }
 
 private val DisplayFamily = FontFamily.SansSerif
 private val MonoFamily = FontFamily.Monospace

@@ -1,5 +1,13 @@
 package com.typhon.peseditor.ui
 
+import android.provider.Settings
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,11 +31,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -42,10 +53,76 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.min
 
 /**
+ * True when the device wants animations. It follows the system animator setting, so a phone with
+ * animations turned off (or a reduced-motion setting) gets the still version of every effect.
+ */
+@Composable
+fun rememberMotionAllowed(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        val enabled = runCatching { android.animation.ValueAnimator.areAnimatorsEnabled() }
+            .getOrDefault(true)
+        val scale = runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            )
+        }.getOrDefault(1f)
+        enabled && scale > 0f
+    }
+}
+
+/**
+ * The floodlight glow above the pitch. It breathes slowly between two low opacities, and it is a
+ * single radial gradient, so the cost is one cheap layer. With animations off it is a still glow.
+ */
+@Composable
+fun FloodlightGlow() {
+    val pal = LocalPalette.current
+    val motion = rememberMotionAllowed()
+    // The state is read inside the graphics layer, so the light fades without a recomposition and
+    // without redrawing the gradient: only the layer alpha changes.
+    val alpha = if (motion) {
+        val transition = rememberInfiniteTransition(label = "floodlight")
+        transition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 9000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "floodlight-alpha"
+        )
+    } else {
+        remember { mutableStateOf(0.8f) }
+    }
+    Canvas(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { this.alpha = alpha.value }
+    ) {
+        val w = size.width
+        val h = size.height
+        val center = Offset(w * 0.5f, -h * 0.16f)
+        val radius = w * 0.95f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(pal.accent.copy(alpha = 0.15f), Color.Transparent),
+                center = center,
+                radius = radius
+            ),
+            radius = radius,
+            center = center
+        )
+    }
+}
+
+/**
  * The night-match backdrop: a floodlight glow near the top, deep turf charcoal below, a faint
  * vignette at the edges and pitch markings behind the cards at about 5% opacity.
  *
- * It is one static drawing. Nothing animates, so it costs nothing to recompose.
+ * It is one static drawing. The only moving part is [FloodlightGlow], drawn on top of it.
  */
 @Composable
 fun StadiumBackdrop() {
@@ -385,6 +462,47 @@ fun ActionButton(
     }
 }
 
+/**
+ * One game tab. The selected tab carries that game's own accent, so the workspace is obvious at
+ * a glance: blue for PES 2017, red for PES 2018, green for PES 2013.
+ */
+@Composable
+fun GameTab(game: AppGame, selected: Boolean, onClick: () -> Unit) {
+    val pal = LocalPalette.current
+    val accent = game.accent
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (selected) accent.copy(alpha = 0.20f) else pal.panelHigh.copy(alpha = 0.8f))
+            .border(1.dp, if (selected) accent else pal.border, RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (selected) accent else pal.textFaint))
+        Spacer(Modifier.width(6.dp))
+        Text(
+            game.label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+            color = if (selected) accent else pal.textMuted,
+            maxLines = 1
+        )
+    }
+}
+
+/** A value that fades to its new text when it changes, so an edit is visible without a jump. */
+@Composable
+fun AnimatedValueText(
+    text: String,
+    color: Color,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier
+) {
+    Crossfade(targetState = text, animationSpec = tween(220), label = "value") { shown ->
+        Text(shown, style = style, color = color, maxLines = 1, softWrap = false, modifier = modifier)
+    }
+}
+
 /** A small compact button for the quick-fill chips and currency choices. */
 @Composable
 fun Chip(
@@ -417,9 +535,24 @@ fun Chip(
     }
 }
 
-/** The compact save-state badge of the header. */
+/** The compact save-state badge of the header: a dot that breathes slowly. */
 @Composable
 fun StatusBadge(text: String, color: Color) {
+    val motion = rememberMotionAllowed()
+    val dotAlpha = if (motion) {
+        val transition = rememberInfiniteTransition(label = "status")
+        transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "status-alpha"
+        )
+    } else {
+        remember { mutableStateOf(1f) }
+    }
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
@@ -428,7 +561,13 @@ fun StatusBadge(text: String, color: Color) {
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(color))
+        Box(
+            Modifier
+                .size(6.dp)
+                .graphicsLayer { alpha = dotAlpha.value }
+                .clip(CircleShape)
+                .background(color)
+        )
         Spacer(Modifier.width(6.dp))
         Text(
             text,

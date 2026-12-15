@@ -169,9 +169,9 @@ class BalSessionTest {
         val after = SessionStore(dir)
         val loaded = after.load() as SessionStore.Load.Ok
         val copy = after.loadFocusWorking(loaded.generation, loaded.session.focusWorkingSha256!!)!!
-        // One byte differs from the imported payload, and it is the verified one.
+        // The focus byte differs, and the pool byte with it because 9 left plus 21 spent needs 30.
         val changed = pkg.bytes.indices.filter { pkg.bytes[it] != copy[it] }
-        assertEquals(listOf(BalFocus.OFFSET), changed)
+        assertEquals(listOf(BalFocus.OFFSET, BalFocus.TOTAL_OFFSET), changed)
         assertEquals(9, BalFocus.read(copy)!!.focusPoints)
         // The restored copy still rebuilds a valid archive that re-imports with the same value.
         val rebuilt = (SaveImporter.import(

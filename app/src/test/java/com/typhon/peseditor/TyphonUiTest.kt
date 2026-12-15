@@ -40,16 +40,35 @@ class TyphonUiTest {
     // ---------------------------------------------------------------- themes
 
     @Test
-    fun `there are exactly three football themes`() {
-        assertEquals(3, Themes.all.size)
+    fun `there are six football themes`() {
+        assertEquals(6, Themes.all.size)
         assertEquals(
-            listOf("pitch_emerald", "champions_night", "derby_crimson"),
+            listOf(
+                "pitch_emerald",
+                "champions_night",
+                "derby_crimson",
+                "world_cup_night",
+                "stadium_lights",
+                "legendary_gold"
+            ),
             Themes.all.map { it.id }
         )
         assertEquals("Pitch Emerald", Themes.default.name)
         assertSame(Themes.pitchEmerald, Themes.default)
         assertEquals(Themes.all.size, Themes.all.map { it.id }.distinct().size)
         for (theme in Themes.all) assertEquals(theme, Themes.byId(theme.id))
+    }
+
+    @Test
+    fun `each game has its own accent colour`() {
+        val blue = com.typhon.peseditor.ui.AppGame.PES2017.accent
+        val red = com.typhon.peseditor.ui.AppGame.PES2018.accent
+        val green = com.typhon.peseditor.ui.AppGame.PES2013.accent
+        // Blue is the strongest channel for PES 2017, red for PES 2018, green for PES 2013.
+        assertTrue(blue.blue > blue.red && blue.blue > blue.green)
+        assertTrue(red.red > red.green && red.red > red.blue)
+        assertTrue(green.green > green.red && green.green > green.blue)
+        assertEquals(3, listOf(blue, red, green).distinct().size)
     }
 
     @Test

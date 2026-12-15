@@ -25,6 +25,15 @@ package com.typhon.peseditor.save
  * Within ±0x100 of `0x9BCBE5` these eight bytes are the only differences between F1 and F2, and
  * 7 × 3 = 21 points are spent in F1 while F2 holds the whole pool. The pool byte reads 21 in
  * both, exactly as in the PES 2018 evidence.
+ *
+ * ## The 100-point limit
+ *
+ * The field is one unsigned byte, so it can hold 0..255. The 21 of the earlier editor was the
+ * pool of the two supplied saves, not a limit of the game: 7 areas × 3 points = 21 is what the
+ * game handed out in those careers. The editor now offers 0..100 and keeps the block consistent:
+ * `focus + spent = pool`. When the wanted value plus the points already spent is larger than the
+ * pool byte, the pool byte is raised to that sum, so the game never sees more points spent than
+ * the pool holds. No other byte is written.
  */
 object BalFocus {
 
@@ -42,8 +51,8 @@ object BalFocus {
     /** Largest value one area counter held in the verified saves. */
     const val MAX_PER_AREA = 3
 
-    /** Largest focus-points value seen in the verified saves: the whole pool. */
-    const val MAX = 21
+    /** Largest focus-points value the editor offers, in both games. */
+    const val MAX = 100
 
     /** PES 2017: first of the seven per-area counters. */
     const val ALLOCATION_OFFSET_2017 = 0x9BCBDC
@@ -112,26 +121,41 @@ class FocusFormat(
         )
     }
 
-    /** Writes the focus-points byte only; false when the block is not trusted or out of range. */
+    /**
+     * Writes the focus-points byte, and raises the pool byte when the points left plus the points
+     * already spent no longer fit in it. False when the block is not trusted or out of range.
+     */
     fun write(data: ByteArray, focusPoints: Int): Boolean {
         if (focusPoints !in 0..max) return false
         if (!trusted(data)) return false
+        var allocated = 0
+        for (i in 0 until BalFocus.ALLOCATION_COUNT) {
+            allocated += data[allocationOffset + i].toInt() and 0xFF
+        }
+        val pool = data[totalOffset].toInt() and 0xFF
+        val needed = focusPoints + allocated
+        if (needed > 255) return false
         data[focusOffset] = focusPoints.toByte()
+        if (needed > pool) data[totalOffset] = needed.toByte()
         return true
     }
 
     /**
-     * Structural check that does not depend on the byte this editor changes: the seven area
-     * counters, the two zero bytes, the pool byte and the focus byte itself.
+     * Structural check that does not depend on the value this editor changes: the seven area
+     * counters, the two zero bytes, a pool byte that can hold the points spent, and a focus byte
+     * that is not larger than the pool.
      */
     fun trusted(data: ByteArray): Boolean {
         if (focusOffset < 1 || data.size <= totalOffset) return false
+        var allocated = 0
         for (i in 0 until BalFocus.ALLOCATION_COUNT) {
             val value = data[allocationOffset + i].toInt() and 0xFF
             if (value > BalFocus.MAX_PER_AREA) return false
+            allocated += value
         }
         if (data[focusOffset - 1].toInt() != 0 || data[focusOffset - 2].toInt() != 0) return false
-        if ((data[totalOffset].toInt() and 0xFF) != max) return false
-        return (data[focusOffset].toInt() and 0xFF) in 0..max
+        val pool = data[totalOffset].toInt() and 0xFF
+        if (pool < 1 || pool < allocated) return false
+        return (data[focusOffset].toInt() and 0xFF) <= pool
     }
 }

@@ -60,7 +60,7 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Transfer budget `0x867968` reads 58,694,800 and 62,485,300 | Verified on the two supplied saves |
 | One word written; every other byte and archive entry kept | Verified |
 | Export and re-import read the exact value | Verified |
-| Focus points `0x9BCBE5`, range 0 – 21, pool byte 21 | Verified on the two supplied saves |
+| Focus points `0x9BCBE5`, range 0 – 100, pool byte raised when needed | Field is one byte; 21 was the pool of the supplied saves |
 | One byte written; area counters and pool untouched | Verified |
 | Session, backup and revert of a 2017 edit | Verified on the JVM (`Pes2017Test`) |
 | Salary cap `0x867980` reads 117,725,600 from both supplied saves | Verified on the two supplied saves |

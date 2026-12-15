@@ -1198,7 +1198,11 @@ class BudgetState(
                     saveType = legend.saveType,
                     dataPath = legend.dataPath,
                     original = legend.bytes,
-                    allowed = listOf(focusFormat.focusOffset until focusFormat.focusOffset + 1),
+                    // The pool byte may be raised with the value, so both bytes are allowed.
+                    allowed = listOf(
+                        focusFormat.focusOffset until focusFormat.focusOffset + 1,
+                        focusFormat.totalOffset until focusFormat.totalOffset + 1
+                    ),
                     focus = focusFormat,
                     expectedFocus = expected
                 )

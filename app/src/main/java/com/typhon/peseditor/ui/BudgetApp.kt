@@ -1,5 +1,11 @@
 package com.typhon.peseditor.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,9 +82,16 @@ fun TyphonRoot(
     onOpenUrl: (String) -> Unit
 ) {
     TyphonTheme(state.theme) {
-        val pal = LocalPalette.current
+        val theme = LocalPalette.current
+        // The theme sets the atmosphere; the selected game sets the accent.
+        val pal = theme.copy(accent = appGame.accent)
+        CompositionLocalProvider(
+            LocalPalette provides pal,
+            LocalGameAccent provides appGame.accent
+        ) {
         Box(Modifier.fillMaxSize().background(pal.background)) {
             StadiumBackdrop()
+            FloodlightGlow()
             BoxWithConstraints(
                 Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
@@ -138,10 +152,18 @@ fun TyphonRoot(
                         }
                         Spacer(Modifier.height(10.dp))
                         FocusCard(state, Modifier.fillMaxWidth())
-                        if (state.lastExport != null) {
-                            Spacer(Modifier.height(10.dp))
-                            ExportCard(state, onShareExport, onOpenExport)
+                        AnimatedVisibility(
+                            visible = state.lastExport != null,
+                            enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                            exit = fadeOut(tween(160)) + shrinkVertically(tween(160))
+                        ) {
+                            Column {
+                                Spacer(Modifier.height(10.dp))
+                                ExportCard(state, onShareExport, onOpenExport)
+                            }
                         }
+                        Spacer(Modifier.height(10.dp))
+                        TechnicalNotesCard(NOTES_NATIVE, accent = pal.accentAlt)
                         Spacer(Modifier.height(10.dp))
                         StorageCard(state, pes13)
                     }
@@ -271,6 +293,7 @@ fun TyphonRoot(
                 )
             }
         }
+        }
     }
 }
 
@@ -363,11 +386,10 @@ private fun MatchdayHeader(
         // is its own folder workspace, with its own detection, offsets and currency rules.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (option in AppGame.entries) {
-                Chip(
-                    text = if (option == appGame) "${option.label} ✓" else option.label,
-                    onClick = { onSelectGame(option) },
-                    accent = if (option == appGame) pal.accent else pal.textMuted,
-                    selected = option == appGame
+                GameTab(
+                    game = option,
+                    selected = option == appGame,
+                    onClick = { onSelectGame(option) }
                 )
             }
         }
@@ -460,14 +482,14 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
     GlassPanel(modifier, accent = pal.accent, glow = state.canSave) {
         SectionHeader(
             "Transfer budget",
-            "Club Transfer War Chest · Direct Save Value",
+            "Your signing funds",
             pal.accent,
             icon = FootballIcon.TRANSFER
         )
         LoadHint(state)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Set your available signing funds using the verified limits for this save.",
+            "Enter the transfer budget you want in the game.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
@@ -482,13 +504,6 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
         Spacer(Modifier.height(8.dp))
         CurrencyLine(state)
         Spacer(Modifier.height(8.dp))
-        Text(
-            "Stored value: " + (current?.transfer?.let { formatMoney(it) } ?: "—") +
-                " save units. The currency changes the display only.",
-            style = MaterialTheme.typography.labelSmall,
-            color = pal.textFaint
-        )
-        Spacer(Modifier.height(6.dp))
         CurrencySelector(state)
         Spacer(Modifier.height(10.dp))
         NumberInput(
@@ -507,8 +522,7 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "In the currency the game shows. Largest ${formatMoney(state.displayedMax)}, " +
-                "steps of ${formatMoney(state.displayedStep)}",
+            "Largest ${formatMoney(state.displayedMax)} · steps of ${formatMoney(state.displayedStep)}",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
         )
@@ -522,15 +536,15 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
     GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
         SectionHeader(
             "Salary budget",
-            "Squad Wage Bill · Derived from Salary Cap",
+            "Your wage budget",
             pal.accentAlt,
             icon = FootballIcon.WAGE
         )
         LoadHint(state)
         Spacer(Modifier.height(8.dp))
         Text(
-            "In-game wage budget equals Salary Cap minus current squad wages. Enter your current " +
-                "and target display values—Typhon updates the underlying cap automatically.",
+            "Set your target salary budget. Enter the salary the game shows now and the salary " +
+                "you want; Typhon works out the rest.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
@@ -623,15 +637,15 @@ private fun FocusCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
         SectionHeader(
-            "Become Legend Focus Points",
-            "Become a Legend · one byte in the career save",
+            "Become a Legend focus points",
+            "Points left to spend",
             pal.accentAlt,
             icon = FootballIcon.SAVE
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "The focus points the game shows as left to spend. The editor writes this value only. " +
-                "The seven training areas and the rest of the player data stay as they are.",
+            "Set the focus points you want to have left to spend. The training areas and the " +
+                "rest of the player stay as they are.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
@@ -835,12 +849,7 @@ private fun CurrencySelector(state: BudgetState) {
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "Euro 1.0x · Dollar 1.0x · Pound 0.7x · Real 4.0x · Yen 130.0x",
-            style = MaterialTheme.typography.labelSmall,
-            color = pal.textFaint
-        )
-        Text(
-            "Your choice is stored for this game only and used next time.",
+            "Your choice is saved for this game and used next time.",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
         )
@@ -933,17 +942,21 @@ private fun ThemePanel(state: BudgetState) {
                 icon = FootballIcon.THEME
             )
             Spacer(Modifier.height(10.dp))
-            for (theme in Themes.all) {
+            // Two themes per row, so all six are visible without a long scroll.
+            for (pair in Themes.all.chunked(2)) {
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ThemeSwatch(
-                        theme = theme,
-                        selected = theme.id == state.theme.id,
-                        onClick = { state.selectTheme(theme) },
-                        modifier = Modifier.weight(1f)
-                    )
+                    for (theme in pair) {
+                        ThemeSwatch(
+                            theme = theme,
+                            selected = theme.id == state.theme.id,
+                            onClick = { state.selectTheme(theme) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1113,12 +1126,10 @@ private fun StateValue(
                 maxLines = 1
             )
         }
-        Text(
-            value?.let { formatMoney(it) } ?: "—",
-            style = NumberStyle.copy(fontSize = ValueMetrics.COLUMN_FONT_SP.sp),
+        AnimatedValueText(
+            text = value?.let { formatMoney(it) } ?: "—",
             color = color,
-            maxLines = 1,
-            softWrap = false
+            style = NumberStyle.copy(fontSize = ValueMetrics.COLUMN_FONT_SP.sp)
         )
     }
 }
@@ -1141,16 +1152,37 @@ private fun StateValueRow(label: String, value: Long?, color: Color) {
             maxLines = 1,
             modifier = Modifier.width(ValueMetrics.LABEL_DP.dp)
         )
-        Text(
-            value?.let { formatMoney(it) } ?: "—",
-            style = NumberStyle.copy(fontSize = ValueMetrics.ROW_FONT_SP.sp),
+        AnimatedValueText(
+            text = value?.let { formatMoney(it) } ?: "—",
             color = color,
-            maxLines = 1,
-            softWrap = false,
-            textAlign = TextAlign.End,
+            style = NumberStyle.copy(fontSize = ValueMetrics.ROW_FONT_SP.sp),
             modifier = Modifier.weight(1f)
         )
     }
 }
 
 private fun formatMoney(value: Long): String = "%,d".format(value)
+
+/**
+ * Every verification detail of the PES 2017 and PES 2018 workspace, kept in one collapsed
+ * accordion so the normal editing screen stays short.
+ */
+private const val NOTES_NATIVE =
+    "Transfer budget: PES 2018 u32 BE at 0xA3E46C, PES 2017 u32 BE at 0x867968, in hundreds of " +
+        "save units. Salary budget: the game shows the salary cap minus the squad's wages, so the " +
+        "editor writes the cap (PES 2018 0xA3E47C, PES 2017 0x867980). The wage arithmetic was " +
+        "proven on real saves where only the cap moved.\n\n" +
+        "Focus points: PES 2018 u8 at 0xA3E461 with the pool at 0xA3E462; PES 2017 u8 at 0x9BCBE5 " +
+        "with the pool at 0x9BCBE6. The seven area counters sit just before the two zero bytes. " +
+        "The field is one unsigned byte, so it holds 0 to 255; 21 was the pool of the supplied " +
+        "saves, not a limit of the game. The editor offers 0 to 100 and raises the pool byte when " +
+        "the points left plus the points already spent no longer fit in it, so the block stays " +
+        "consistent. No area counter is changed.\n\n" +
+        "Currency: a fixed display factor, never a live rate. PES 2017 and PES 2018 use EUR 1.0x, " +
+        "USD 1.0x, GBP 0.7x, BRL 4.0x and JPY 130.0x. The stored words never change when the " +
+        "currency changes, and a value that cannot be shown exactly is refused, never rounded. " +
+        "The save holds no currency field, so the choice is yours and is stored per game.\n\n" +
+        "Export: only the edited words may differ; every other byte, the payload size and every " +
+        "other archive entry are compared before the file is offered. The export is re-imported " +
+        "and the edited values are read back. In-game acceptance of an edited save was not tested " +
+        "on a console or emulator for this build."

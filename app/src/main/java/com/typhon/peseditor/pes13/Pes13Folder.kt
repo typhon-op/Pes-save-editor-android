@@ -429,9 +429,18 @@ class Pes13Session(val layout: Pes13Layout) {
         )
     }
 
-    /** Checks a folder that was imported again after an export. */
+    /**
+     * Checks a folder that was imported again after an export.
+     *
+     * The re-imported folder is compared by its paths relative to the imported root, so a folder
+     * that was written inside a named export folder is judged on the same keys as the original.
+     */
     fun verifyReimport(reimported: Pes13Layout): List<String> {
         val issues = ArrayList<String>()
+        val missing = layout.originals.keys - reimported.originals.keys
+        if (missing.isNotEmpty()) {
+            issues.add("${missing.size} file(s) are missing after the export: ${missing.take(3).joinToString(", ")}.")
+        }
         for ((path, edit) in applied) {
             if (edit.isEmpty) continue
             val save = reimported.saves[path]
