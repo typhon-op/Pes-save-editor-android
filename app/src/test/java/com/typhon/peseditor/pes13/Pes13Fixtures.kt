@@ -22,7 +22,7 @@ object Pes13Fixtures {
         val plain = blank(SIZE, "Master League 01", listOf(club, league, date, manager, "Master League"), 3)
         writeMoney(plain)
         Pes13Format.writeI64(plain, Pes13Format.CLUB_VALUE_ML, clubValue)
-        return Pes13Crypt.encrypt(plain)
+        return seal(plain)
     }
 
     fun becomeALegend(
@@ -33,16 +33,22 @@ object Pes13Fixtures {
     ): ByteArray {
         val plain = blank(SIZE, "Become a Legend 01", listOf(club, league, date, player, "Become a Legend"), 4)
         writeAbilities(plain, intArrayOf(85, 46, 76, 82, 81, 77, 86, 86, 83, 77, 81, 78, 81, 79, 78, 68, 70, 84, 86, 74, 50))
-        return Pes13Crypt.encrypt(plain)
+        return seal(plain)
     }
 
-    fun editData(): ByteArray = Pes13Crypt.encrypt(
+    fun editData(): ByteArray = seal(
         blank(0x20000, "Edit Data", emptyList(), 1)
     )
 
-    fun option(): ByteArray = Pes13Crypt.encrypt(
+    fun option(): ByteArray = seal(
         blank(0x4000, "System Data", emptyList(), 0)
     )
+
+    /** Writes the internal body CRC-32, then seals the save like the game does. */
+    private fun seal(plain: ByteArray): ByteArray {
+        Pes13Crypt.updateBodyCrc32(plain)
+        return Pes13Crypt.encrypt(plain)
+    }
 
     /** A complete KONAMI folder, as the game writes it on Android. */
     fun folder(): List<Pes13TreeFile> = listOf(

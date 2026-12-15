@@ -90,7 +90,8 @@ class Pes13Save private constructor(
 
     /**
      * Seals the edited save. Only the intended bytes of the authorized fields change; the
-     * cipher and both CRCs are recomputed by [Pes13Crypt.encrypt].
+     * internal body CRC-32 at `0x310` and both outer CRC-16 words are recomputed, and then
+     * the cipher is applied by [Pes13Crypt.encrypt].
      */
     fun buildPayload(edits: Pes13Edits): ByteArray {
         val work = plain.copyOf()
@@ -121,6 +122,8 @@ class Pes13Save private constructor(
             val at = if (kind == Pes13Kind.MASTER_LEAGUE) Pes13Format.CLUB_VALUE_ML else Pes13Format.CLUB_VALUE_BL
             if (at + 8 <= work.size) Pes13Format.writeI64(work, at, club)
         }
+        // The body changed (or may have changed): refresh its internal CRC-32 before sealing.
+        Pes13Crypt.updateBodyCrc32(work)
         return Pes13Crypt.encrypt(work)
     }
 
@@ -130,10 +133,16 @@ class Pes13Save private constructor(
         return Pes13Crypt.decrypt(sealed)
     }
 
-    /** Byte ranges an edit may change. The two CRC words change whenever the body changes. */
+    /**
+     * Byte ranges an edit may change. The integrity fields change whenever the body changes:
+     * the internal CRC-32 covers the body, the body CRC-16 covers the body, and the header
+     * CRC-16 covers the header including that body CRC-16.
+     */
     fun allowedRanges(edits: Pes13Edits): List<IntRange> {
         val ranges = ArrayList<IntRange>()
         ranges.add((Pes13Crypt.BODY_CRC) until (Pes13Crypt.BODY_CRC + 4))
+        ranges.add((Pes13Crypt.HEADER_CRC) until (Pes13Crypt.HEADER_CRC + 2))
+        ranges.add(Pes13Crypt.BODY_CRC32 until Pes13Crypt.BODY_CRC32_END)
         val block = abilityBlock
         if (block != null) {
             for (index in edits.abilities.keys) {
@@ -160,9 +169,9 @@ class Pes13Save private constructor(
     }
 
     /**
-     * Full check of a rebuilt file: it must decrypt, pass both CRCs, keep its type and size,
-     * read back every edited value, and differ from the original only inside the edited
-     * fields (plus the two CRC words).
+     * Full check of a rebuilt file: it must decrypt, pass the internal CRC-32 and both outer
+     * CRC-16s, keep its type and size, read back every edited value, and differ from the
+     * original only inside the edited fields (plus the required integrity fields).
      */
     fun verifyExport(exported: ByteArray, edits: Pes13Edits): Pes13Verification {
         val issues = ArrayList<String>()

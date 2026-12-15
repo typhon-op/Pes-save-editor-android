@@ -1,5 +1,7 @@
 package com.typhon.peseditor.pes13
 
+import java.util.zip.CRC32
+
 /** A PES 2013 file or folder that cannot be used, with the reason written for the user. */
 class Pes13Exception(message: String) : Exception(message)
 
@@ -15,6 +17,11 @@ class Pes13Exception(message: String) : Exception(message)
  * no reflection, final XOR `0xFFFF`): the body CRC goes to `0x304`, then the header CRC covers
  * the header including that body CRC and goes to `0x306`.
  *
+ * The decrypted body also carries its own checksum: a standard CRC-32 (IEEE/zlib) at `0x310`,
+ * stored little-endian, over the body `0x308..EOF` with the four bytes `0x310..0x313` read as
+ * zero. [bodyCrc32] computes it and [updateBodyCrc32] writes it; [encrypt] never changes it, so
+ * validation cannot be bypassed by re-encrypting a stale body.
+ *
  * Measured on the four saves of the supplied KONAMI folder: `encrypt(decrypt(x))` returns the
  * exact input bytes for ML01.bin, BL01.bin, EDIT.bin and OPTION.bin.
  */
@@ -28,6 +35,10 @@ object Pes13Crypt {
     const val BODY_START = 0x308
     const val BODY_CRC = 0x304
     const val HEADER_CRC = 0x306
+
+    /** Internal body CRC-32 (u32 LE) inside the decrypted body. */
+    const val BODY_CRC32 = 0x310
+    const val BODY_CRC32_END = 0x314
 
     /** Smallest file that can carry the header and one body byte. */
     const val MIN_SIZE = 0x308
@@ -103,4 +114,35 @@ object Pes13Crypt {
         plain.size > MIN_SIZE &&
             crc16(plain, 0, HEADER_END) == u16(plain, HEADER_CRC) &&
             crc16(plain, BODY_START, plain.size) == u16(plain, BODY_CRC)
+
+    /**
+     * Standard CRC-32 (IEEE 802.3, the zlib value) of the decrypted body `0x308..EOF`, with the
+     * checksum field `0x310..0x313` read as zero. Returned as an unsigned 32-bit value.
+     */
+    fun bodyCrc32(plain: ByteArray): Long {
+        if (plain.size < BODY_CRC32_END) {
+            throw Pes13Exception("The file has only ${plain.size} bytes, less than the 0x314 bytes the body CRC-32 needs.")
+        }
+        val crc = CRC32()
+        crc.update(plain, BODY_START, BODY_CRC32 - BODY_START)
+        crc.update(ByteArray(4), 0, 4)
+        crc.update(plain, BODY_CRC32_END, plain.size - BODY_CRC32_END)
+        return crc.value
+    }
+
+    private fun u32(buffer: ByteArray, offset: Int): Long {
+        var value = 0L
+        for (i in 0 until 4) value = value or ((buffer[offset + i].toLong() and 0xFF) shl (8 * i))
+        return value
+    }
+
+    /** True when the stored internal CRC-32 at `0x310` matches the decrypted body. */
+    fun bodyCrc32Valid(plain: ByteArray): Boolean =
+        plain.size >= BODY_CRC32_END && bodyCrc32(plain) == u32(plain, BODY_CRC32)
+
+    /** Writes the internal CRC-32 at `0x310` as u32 LE. Call after every body change. */
+    fun updateBodyCrc32(plain: ByteArray) {
+        val value = bodyCrc32(plain)
+        for (i in 0 until 4) plain[BODY_CRC32 + i] = ((value ushr (8 * i)) and 0xFF).toByte()
+    }
 }

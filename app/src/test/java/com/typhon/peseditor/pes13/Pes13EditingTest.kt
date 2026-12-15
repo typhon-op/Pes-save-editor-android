@@ -161,6 +161,74 @@ class Pes13EditingTest {
     }
 
     @Test
+    fun `an edited save gets a fresh internal CRC32 and both outer CRC16s`() {
+        val session = session()
+        assertNull(session.setAbility(balPath, 0, 90))
+        assertNull(session.setClubValue(mlPath, 24_880_000_100L))
+        for (path in listOf(balPath, mlPath)) {
+            val plain = Pes13Crypt.decrypt(session.workingFiles().getValue(path))
+            assertTrue(path, Pes13Crypt.crcsValid(plain))
+            assertTrue(path, Pes13Crypt.bodyCrc32Valid(plain))
+            assertEquals(path, Pes13Crypt.bodyCrc32(plain), Pes13Format.readU32(plain, Pes13Crypt.BODY_CRC32))
+        }
+    }
+
+    @Test
+    fun `a second edit after export and re-import also writes a fresh internal CRC32`() {
+        val first = session()
+        assertNull(first.setAbility(balPath, 0, 90))
+        val firstPlain = Pes13Crypt.decrypt(first.workingFiles().getValue(balPath))
+        assertTrue(Pes13Crypt.bodyCrc32Valid(firstPlain))
+
+        val temp = tempFolder()
+        LocalFolder(temp, "export").writeAll(first.workingFiles())
+        val reimported = Pes13Detect.detect(LocalFolder(temp, "export").readAll(), "export")
+        assertTrue(first.verifyReimport(reimported).isEmpty())
+
+        val second = Pes13Session(reimported)
+        assertNull(second.setAbility(balPath, 0, 91))
+        val secondPlain = Pes13Crypt.decrypt(second.workingFiles().getValue(balPath))
+        assertTrue(Pes13Crypt.crcsValid(secondPlain))
+        assertTrue(Pes13Crypt.bodyCrc32Valid(secondPlain))
+        assertEquals(91, Pes13Save.parse(secondPlain, "BL01.bin").abilityValue(0))
+
+        // Two edits of the club value in one session.
+        val club = session()
+        assertNull(club.setClubValue(mlPath, 24_880_000_100L))
+        assertNull(club.setClubValue(mlPath, 24_880_000_200L))
+        val clubPlain = Pes13Crypt.decrypt(club.workingFiles().getValue(mlPath))
+        assertTrue(Pes13Crypt.crcsValid(clubPlain))
+        assertTrue(Pes13Crypt.bodyCrc32Valid(clubPlain))
+        assertEquals(24_880_000_200L, Pes13Format.readI64(clubPlain, Pes13Format.CLUB_VALUE_ML))
+    }
+
+    @Test
+    fun `a save with a stale internal CRC32 is refused`() {
+        val session = session()
+        val save = session.save(mlPath)!!
+        val old = Pes13Format.readU32(save.plain, Pes13Format.CHECKSUM_OFFSET)
+        assertNull(session.setClubValue(mlPath, 24_880_000_100L))
+        val edits = session.editsFor(mlPath)
+        val good = session.workingFiles().getValue(mlPath)
+        assertTrue(save.verifyExport(good, edits).ok)
+
+        // Put the old CRC32 back but keep the outer CRC16s valid, as the old editor did.
+        val stalePlain = Pes13Crypt.decrypt(good)
+        for (i in 0 until 4) stalePlain[Pes13Crypt.BODY_CRC32 + i] = ((old ushr (8 * i)) and 0xFF).toByte()
+        val stale = Pes13Crypt.encrypt(stalePlain)
+        val staleDecrypted = Pes13Crypt.decrypt(stale)
+        assertTrue(Pes13Crypt.crcsValid(staleDecrypted))
+        assertFalse(Pes13Crypt.bodyCrc32Valid(staleDecrypted))
+
+        val check = Pes13Format.inspect(stale, "ML01.bin")
+        assertTrue(check is Pes13Check.Fail)
+        assertTrue((check as Pes13Check.Fail).reason.contains("CRC32"))
+        val result = save.verifyExport(stale, edits)
+        assertFalse("a stale CRC32 was accepted", result.ok)
+        assertTrue(result.issues.joinToString().contains("CRC32"))
+    }
+
+    @Test
     fun `the whole folder is exported and reads back with the same hashes`() {
         val session = session()
         assertNull(session.setAbility(balPath, 7, 95))
@@ -237,8 +305,10 @@ class Pes13EditingTest {
         assertNull(session.setAbility(balPath, 0, 90))
         val save = session.save(balPath)!!
         val plain = save.expectedPlain(session.editsFor(balPath)).copyOf()
-        // A stray change far away from the ability block.
+        // A stray change far away from the ability block, with a valid internal CRC32 so the
+        // structure check passes and the byte-range check is what refuses it.
         plain[0x600000] = (plain[0x600000].toInt() xor 0x01).toByte()
+        Pes13Crypt.updateBodyCrc32(plain)
         val strayed = Pes13Crypt.encrypt(plain)
         val result = save.verifyExport(strayed, session.editsFor(balPath))
         assertFalse(result.ok)

@@ -59,7 +59,8 @@ object Pes13Format {
 
     const val TYPE_OFFSET = 0x308
     const val DECLARED_SIZE_OFFSET = 0x30C
-    const val CHECKSUM_OFFSET = 0x310
+    /** Internal body CRC-32 (u32 LE), computed over the body with its own four bytes zeroed. */
+    const val CHECKSUM_OFFSET = Pes13Crypt.BODY_CRC32
     const val SECTION_A = 0x334
     const val SECTION_B = 0x338
     const val MODE_BASE = 0x33C
@@ -131,6 +132,9 @@ object Pes13Format {
         }
         if (!Pes13Crypt.crcsValid(plain)) {
             return Pes13Check.Fail("the header or body checksum does not match the content")
+        }
+        if (!Pes13Crypt.bodyCrc32Valid(plain)) {
+            return Pes13Check.Fail("the internal body CRC32 at 0x310 does not match the content")
         }
         val promised = kindForFileName(fileName)
         if (promised != null && promised != kind) {

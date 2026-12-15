@@ -94,6 +94,33 @@ class Pes13CryptTest {
     }
 
     @Test
+    fun `the internal body CRC32 is IEEE CRC32 over the body with its own bytes zeroed`() {
+        val plain = vector()
+        // Any old value in the checksum field must not affect the result.
+        plain[0x310] = 0x11
+        plain[0x311] = 0x22
+        plain[0x312] = 0x33
+        plain[0x313] = 0x44
+        assertFalse(Pes13Crypt.bodyCrc32Valid(plain))
+        assertEquals(0xE043D632L, Pes13Crypt.bodyCrc32(plain))
+        Pes13Crypt.updateBodyCrc32(plain)
+        // Little-endian at 0x310.
+        assertEquals("32d643e0", Hashing.hex(plain.copyOfRange(0x310, 0x314)))
+        assertTrue(Pes13Crypt.bodyCrc32Valid(plain))
+        // One changed body byte invalidates it again.
+        plain[0x350] = (plain[0x350].toInt() xor 0x01).toByte()
+        assertFalse(Pes13Crypt.bodyCrc32Valid(plain))
+    }
+
+    @Test
+    fun `encrypt does not touch the internal CRC32 field`() {
+        val plain = vector()
+        val before = Pes13Format.readU32(plain, Pes13Format.CHECKSUM_OFFSET)
+        val sealed = Pes13Crypt.encrypt(plain)
+        assertEquals(before, Pes13Format.readU32(Pes13Crypt.decrypt(sealed), Pes13Format.CHECKSUM_OFFSET))
+    }
+
+    @Test
     fun `decrypt preserves the file size`() {
         val plain = vector()
         val sealed = Pes13Crypt.encrypt(plain)
