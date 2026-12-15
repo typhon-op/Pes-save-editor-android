@@ -217,7 +217,8 @@ class ImportFailure(
  *  - native Android port backups (a ZIP of `saves/<package>/{data.bin,.xcontent,data.inf}`);
  *  - an Xbox 360 STFS package;
  *  - an extracted Xbox 360 save folder or a lone encrypted PES payload;
- *  - a ZIP holding any of the above, nested folders included, with nested ZIPs inspected too.
+ *  - a ZIP holding any of the above, nested folders included. A ZIP inside a ZIP is refused
+ *    with a clear reason, because the editor cannot write the inner archive back safely.
  *
  * A ZIP is never handed to the PES decryption routine as if its own header were a save
  * header; only individual payload files are.
@@ -225,7 +226,6 @@ class ImportFailure(
 object SaveImporter {
 
     private const val MAX_ENTRIES = 4096
-    private const val MAX_DEPTH = 3
     private const val MAX_TOTAL = 512L * 1024 * 1024
 
     private val METADATA_SUFFIXES = listOf(
@@ -289,7 +289,7 @@ object SaveImporter {
         fileName: String,
         diagnostics: MutableList<ImportDiagnostic>
     ): ImportOutcome {
-        val entries = readArchive(bytes, "", 0, diagnostics)
+        val entries = readArchive(bytes, "", diagnostics)
         if (entries.isEmpty()) {
             throw ImportFailure("The archive is empty: it holds no files at all.", diagnostics)
         }
@@ -320,7 +320,7 @@ object SaveImporter {
         }
 
         val collector = Collector(diagnostics)
-        scanFiles(files, 0, collector, nested = false)
+        scanFiles(files, collector)
 
         if (collector.packages.isNotEmpty()) {
             val notes = ArrayList<String>()
@@ -345,12 +345,7 @@ object SaveImporter {
         var loaded: LoadedSave? = null
     }
 
-    private fun scanFiles(
-        files: List<ArchiveEntry>,
-        depth: Int,
-        collector: Collector,
-        nested: Boolean
-    ) {
+    private fun scanFiles(files: List<ArchiveEntry>, collector: Collector) {
         for (entry in files) {
             val base = entry.name.substringAfterLast('/')
             val lower = base.lowercase()
@@ -358,7 +353,7 @@ object SaveImporter {
                 NativeFormat.isNative(entry.bytes) -> {
                     val parsed = runCatching { NativeSave.parse(entry.bytes) }
                     parsed.onSuccess { save ->
-                        collector.packages.add(makePackage(files, entry, save, nested))
+                        collector.packages.add(makePackage(files, entry, save))
                         collector.diagnostics.add(
                             ImportDiagnostic(
                                 entry.name,
@@ -377,20 +372,6 @@ object SaveImporter {
                                 error.message ?: "unreadable native save"
                             )
                         )
-                    }
-                }
-
-                isZip(entry.bytes) -> {
-                    if (depth >= MAX_DEPTH) {
-                        collector.diagnostics.add(
-                            ImportDiagnostic(entry.name, entry.bytes.size.toLong(), DiagnosticStatus.SKIPPED, "nested archive depth limit reached")
-                        )
-                    } else {
-                        collector.diagnostics.add(
-                            ImportDiagnostic(entry.name, entry.bytes.size.toLong(), DiagnosticStatus.DETAIL, "nested archive: inspected")
-                        )
-                        val inner = readArchive(entry.bytes, entry.name + "!/", depth + 1, collector.diagnostics)
-                        scanFiles(inner.filter { !it.directory }, depth + 1, collector, nested = true)
                     }
                 }
 
@@ -452,8 +433,7 @@ object SaveImporter {
     private fun makePackage(
         files: List<ArchiveEntry>,
         entry: ArchiveEntry,
-        save: NativeSave,
-        nested: Boolean
+        save: NativeSave
     ): NativePackage {
         val folder = if (entry.name.contains('/')) entry.name.substringBeforeLast('/') + "/" else ""
         val xcontent = files.firstOrNull { it.name == folder + ".xcontent" }
@@ -480,7 +460,7 @@ object SaveImporter {
             description = description,
             displayName = display,
             backupCopy = folder.contains(".bak") || entry.name.contains(".bak/"),
-            nested = nested,
+            nested = false,
             infBytes = inf?.bytes,
             slot = slot
         )
@@ -533,7 +513,6 @@ object SaveImporter {
     private fun readArchive(
         bytes: ByteArray,
         prefix: String,
-        depth: Int,
         diagnostics: MutableList<ImportDiagnostic>
     ): List<ArchiveEntry> {
         val out = ArrayList<ArchiveEntry>()

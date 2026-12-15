@@ -97,15 +97,6 @@ class CareerState internal constructor(
         error = null
     }
 
-    internal fun resetDraftsToOriginal() {
-        if (isMasterLeague) {
-            transferDraft = originalValues?.transfer?.toString().orEmpty()
-            salaryCurrentDraft = ""
-            salaryNewDraft = ""
-        } else {
-            focusDraft = originalFocus?.toString().orEmpty()
-        }
-    }
 }
 
 /** One row of the pending-changes review: what will change in a selected career. */
@@ -126,7 +117,7 @@ data class CareerReview(
  * adds per-career discovery, selection, drafts, batch save and combined export.
  */
 class BudgetState(
-    private val store: SaveStore,
+    private val store: SaveStore? = null,
     private val scope: CoroutineScope,
     private val themeStorage: ThemeStorage,
     private val currencyStorage: CurrencyStorage = MemoryCurrencyStorage(),
@@ -625,11 +616,15 @@ class BudgetState(
     // --------------------------------------------------------------- import
 
     fun importFromUri(uri: Uri, name: String?) {
+        val fileStore = store ?: run {
+            lastError = "Session storage is not available. Nothing was imported."
+            return
+        }
         val ticket = coordinator.ticket("import")
         scope.launch {
             busy = "Reading save"
             try {
-                val bytes = withContext(Dispatchers.IO) { store.readUri(uri) }
+                val bytes = withContext(Dispatchers.IO) { fileStore.readUri(uri) }
                 coordinator.execute(ticket) { generation ->
                     open(bytes, name ?: "save.zip", uri.toString(), generation, ticket)
                 }
@@ -705,18 +700,26 @@ class BudgetState(
                 "This is not a native-port ${game.label} save. Pick a backup ZIP or a data.bin."
             return
         }
-        // A save of the other game is refused before any offset of this game is used.
-        val first = outcome.backup.packages.firstOrNull {
+        // Every active career must belong to the selected game. A mixed-game archive is
+        // refused clearly instead of silently hiding the other game's careers.
+        val careerPackages = outcome.backup.packages.filter {
             !it.backupCopy && (it.saveType == NativeSaveType.MASTER_LEAGUE ||
                 it.saveType == NativeSaveType.BECOME_A_LEGEND)
         }
-        if (first != null) {
-            PesGame.rejection(game, first)?.let { message ->
-                lastError = message
-                return
+        val wrongGame = careerPackages.firstOrNull { it.save.header.pesGame != game }
+        if (wrongGame != null) {
+            val actual = wrongGame.save.header.pesGame
+            val other = careerPackages.any { it.save.header.pesGame == game }
+            lastError = if (actual != null && other) {
+                "This archive holds careers of more than one game (${game.label} and ${actual.label}). " +
+                    "Import one game's backup at a time. Nothing was loaded."
+            } else {
+                PesGame.rejection(game, wrongGame)
+                    ?: "The save header does not name a supported PES game."
             }
+            return
         }
-        val refs = CareerCatalog.forNative(outcome.backup).filter { it.gameLabel == game.label }
+        val refs = CareerCatalog.forNative(outcome.backup)
         if (refs.isEmpty()) {
             lastError = "$name holds no ${game.label} Master League or Become a Legend save."
             return
@@ -765,8 +768,7 @@ class BudgetState(
 
         val store = sessions
         if (store == null || snapshot == null) {
-            publish()
-            refreshStorage()
+            lastError = "Session storage is not available. Nothing was loaded."
             return
         }
         val record = SessionStore.Session(
@@ -782,7 +784,7 @@ class BudgetState(
             workingSha256 = null,
             applied = false,
             updatedAt = System.currentTimeMillis(),
-            careers = sessionCareers(careers)
+            careers = sessionCareers(prepared)
         )
         coordinator.commitSection {
             val result = withContext(Dispatchers.IO) {
@@ -938,6 +940,12 @@ class BudgetState(
             return
         }
 
+        val targetStore = sessions
+        val targetSnapshot = snapshotId
+        if (targetStore == null || targetSnapshot == null) {
+            lastError = "Session storage is not available. Nothing was saved."
+            return
+        }
         val ticket = coordinator.ticket("save")
         busy = "Saving changes"
         val plannedById = HashMap<String, Edit>()
@@ -952,9 +960,6 @@ class BudgetState(
         scope.launch {
             try {
                 coordinator.execute(ticket) { generation ->
-                    val store = sessions
-                    val snap = snapshotId
-
                     fun publish() {
                         for (p in planned) {
                             p.cs.publishApplied(p.payload, p.values, p.focus)
@@ -963,38 +968,34 @@ class BudgetState(
                             "press EXPORT SAVE"
                     }
 
-                    if (store != null && snap != null) {
-                        val record = SessionStore.Session(
-                            sourceSha256 = snap,
-                            sourceSize = sourceBytesSize,
-                            sourceName = sourceName ?: "save.zip",
-                            sourceUri = sourceUri,
-                            archive = backup?.archive == true,
-                            packagePath = "",
-                            payloadSize = 0L,
-                            transfer = 0L,
-                            salaryCap = 0L,
-                            workingSha256 = null,
-                            applied = false,
-                            updatedAt = System.currentTimeMillis(),
-                            careers = records
-                        )
-                        coordinator.commitSection {
-                            val outcome = withContext(Dispatchers.IO) {
-                                store.commitBatch(generation, record, working)
-                            }
-                            publish()
-                            banner = when (outcome) {
-                                is SessionStore.Outcome.Committed ->
-                                    "Changes applied in memory for ${planned.size} career(s) · " +
-                                        "press EXPORT SAVE"
-                                is SessionStore.Outcome.Unconfirmed ->
-                                    "Changes saved, but the storage did not confirm the commit. " +
-                                        "It will be checked at the next start."
-                            }
+                    val record = SessionStore.Session(
+                        sourceSha256 = targetSnapshot,
+                        sourceSize = sourceBytesSize,
+                        sourceName = sourceName ?: "save.zip",
+                        sourceUri = sourceUri,
+                        archive = backup?.archive == true,
+                        packagePath = "",
+                        payloadSize = 0L,
+                        transfer = 0L,
+                        salaryCap = 0L,
+                        workingSha256 = null,
+                        applied = false,
+                        updatedAt = System.currentTimeMillis(),
+                        careers = records
+                    )
+                    coordinator.commitSection {
+                        val outcome = withContext(Dispatchers.IO) {
+                            targetStore.commitBatch(generation, record, working)
                         }
-                    } else {
-                        withContext(NonCancellable) { publish() }
+                        publish()
+                        banner = when (outcome) {
+                            is SessionStore.Outcome.Committed ->
+                                "Changes applied in memory for ${planned.size} career(s) · " +
+                                    "press EXPORT SAVE"
+                            is SessionStore.Outcome.Unconfirmed ->
+                                "Changes saved, but the storage did not confirm the commit. " +
+                                    "It will be checked at the next start."
+                        }
                     }
                 }
             } catch (e: StaleOperationException) {
@@ -1558,18 +1559,20 @@ class BudgetState(
     }
 
     private fun revertSelected(targetId: String?) {
+        val store = sessions
+        if (store == null || snapshotId == null) {
+            lastError = "Session storage is not available. Nothing was reverted."
+            return
+        }
         val ticket = coordinator.ticket("revert")
-        busy = if (targetId == null) "Reverting" else "Reverting"
+        busy = "Reverting"
         scope.launch {
             try {
                 coordinator.execute(ticket) { generation ->
-                    val store = sessions
-
                     fun publish() {
                         for (cs in careers) {
                             if (targetId == null || cs.id == targetId) {
                                 cs.publishApplied(null, null, null)
-                                cs.resetDraftsToOriginal()
                                 if (cs.isMasterLeague) {
                                     val start = cs.originalValues
                                     cs.transferDraft =
@@ -1589,39 +1592,36 @@ class BudgetState(
                         }
                     }
 
-                    if (store != null && snapshotId != null) {
-                        val record = SessionStore.Session(
-                            sourceSha256 = snapshotId ?: "",
-                            sourceSize = sourceBytesSize,
-                            sourceName = sourceName ?: "save.zip",
-                            sourceUri = sourceUri,
-                            archive = backup?.archive == true,
-                            packagePath = "",
-                            payloadSize = 0L,
-                            transfer = 0L,
-                            salaryCap = 0L,
-                            workingSha256 = null,
-                            applied = false,
-                            updatedAt = System.currentTimeMillis(),
-                            careers = sessionsWithReverted(targetId)
-                        )
-                        val working = HashMap<String, ByteArray>()
-                        for (cs in careers) {
-                            if (targetId != null && cs.id == targetId) continue
-                            cs.working?.let { working[cs.id] = it }
+                    val record = SessionStore.Session(
+                        sourceSha256 = snapshotId ?: "",
+                        sourceSize = sourceBytesSize,
+                        sourceName = sourceName ?: "save.zip",
+                        sourceUri = sourceUri,
+                        archive = backup?.archive == true,
+                        packagePath = "",
+                        payloadSize = 0L,
+                        transfer = 0L,
+                        salaryCap = 0L,
+                        workingSha256 = null,
+                        applied = false,
+                        updatedAt = System.currentTimeMillis(),
+                        careers = sessionsWithReverted(targetId)
+                    )
+                    val working = HashMap<String, ByteArray>()
+                    for (cs in careers) {
+                        // A reverted career has no working copy; REVERT ALL reverts every career.
+                        if (targetId == null || cs.id == targetId) continue
+                        cs.working?.let { working[cs.id] = it }
+                    }
+                    coordinator.commitSection {
+                        val outcome = withContext(Dispatchers.IO) {
+                            store.commitBatch(generation, record, working)
                         }
-                        coordinator.commitSection {
-                            val outcome = withContext(Dispatchers.IO) {
-                                store.commitBatch(generation, record, working)
-                            }
-                            publish()
-                            if (outcome is SessionStore.Outcome.Unconfirmed) {
-                                banner = "Reverted, but the storage did not confirm the commit. " +
-                                    "It will be checked at the next start."
-                            }
+                        publish()
+                        if (outcome is SessionStore.Outcome.Unconfirmed) {
+                            banner = "Reverted, but the storage did not confirm the commit. " +
+                                "It will be checked at the next start."
                         }
-                    } else {
-                        withContext(NonCancellable) { publish() }
                     }
                 }
             } catch (e: StaleOperationException) {

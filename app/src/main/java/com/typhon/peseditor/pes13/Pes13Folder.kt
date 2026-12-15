@@ -250,6 +250,18 @@ data class Pes13Undo(
     enum class Field { ABILITY, MONEY, CLUB }
 }
 
+/** One ability change of a batch, validated before any edit is applied. */
+data class Pes13AbilityOp(val path: String, val index: Int, val value: Int)
+
+/** One club value change of a batch, validated before any edit is applied. */
+data class Pes13ClubOp(val path: String, val stored: Long)
+
+/** A copy of the applied edits and the undo stack, enough to roll back a failed batch. */
+class Pes13SessionState(
+    val applied: Map<String, Pes13Edits>,
+    val undo: List<Pes13Undo>
+)
+
 /** The outcome of checking the exported folder against the working copy. */
 class Pes13ExportResult(
     val ok: Boolean,
@@ -275,6 +287,30 @@ class Pes13Session(val layout: Pes13Layout) {
 
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val undoDepth: Int get() = undoStack.size
+
+    /** True only when [path] itself has an undo step. Never answered by another file's step. */
+    fun canUndoFor(path: String): Boolean = undoStack.any { it.path == path }
+
+    fun undoSteps(): List<Pes13Undo> = undoStack.toList()
+
+    /** Immutable copy of the applied edits and the undo stack. */
+    fun snapshot(): Pes13SessionState = Pes13SessionState(LinkedHashMap(applied), undoStack.toList())
+
+    /** Puts a snapshot back exactly. Used to roll back a failed multi-career operation. */
+    fun restore(snapshot: Pes13SessionState) {
+        applied.clear()
+        applied.putAll(snapshot.applied)
+        undoStack.clear()
+        undoStack.addAll(snapshot.undo)
+    }
+
+    /** Restores a committed record that was already validated by the session store. */
+    fun restoreState(edits: Map<String, Pes13Edits>, undo: List<Pes13Undo>) {
+        applied.clear()
+        for ((path, edit) in edits) if (!edit.isEmpty) applied[path] = edit
+        undoStack.clear()
+        undoStack.addAll(undo)
+    }
 
     val hasChanges: Boolean get() = applied.values.any { !it.isEmpty }
 
@@ -335,6 +371,95 @@ class Pes13Session(val layout: Pes13Layout) {
         return null
     }
 
+    /**
+     * Applies a batch of ability and club value edits as one step.
+     *
+     * Every operation is validated first, then applied to a captured snapshot. If anything still
+     * fails, the snapshot is restored, so no partial batch is ever left in [applied].
+     */
+    fun applyBatch(
+        abilityOps: List<Pes13AbilityOp>,
+        clubOps: List<Pes13ClubOp>
+    ): String? {
+        for (op in abilityOps) {
+            val save = layout.saves[op.path] ?: return "That file is not an editable PES 2013 save."
+            if (save.kind != Pes13Kind.BECOME_A_LEGEND || save.abilityBlock == null) {
+                return "This save has no verified player ability block."
+            }
+            if (op.index !in Pes13Attributes.all.indices) return "Unknown ability index ${op.index}."
+            if (save.abilityValue(op.index) == null) return "Unknown ability index ${op.index}."
+            if (op.value !in Pes13Attributes.MIN_VALUE..Pes13Attributes.MAX_VALUE) {
+                return "${Pes13Attributes.all[op.index].name} must be ${Pes13Attributes.MIN_VALUE} to ${Pes13Attributes.MAX_VALUE}."
+            }
+        }
+        for (op in clubOps) {
+            val save = layout.saves[op.path] ?: return "That file is not an editable PES 2013 save."
+            if (save.kind != Pes13Kind.MASTER_LEAGUE || save.clubValue == null) {
+                return "This save has no recognised Master League club value."
+            }
+            if (op.stored < 0 || op.stored > Pes13Save.MAX_CLUB_VALUE) {
+                return "The club value must be 0 to ${Pes13Save.MAX_CLUB_VALUE}."
+            }
+        }
+        val before = snapshot()
+        for (op in abilityOps) {
+            val issue = setAbility(op.path, op.index, op.value)
+            if (issue != null) {
+                restore(before)
+                return issue
+            }
+        }
+        for (op in clubOps) {
+            val issue = setClubValue(op.path, op.stored)
+            if (issue != null) {
+                restore(before)
+                return issue
+            }
+        }
+        return null
+    }
+
+    /**
+     * True when [undo] can be replayed from [edits] back to the untouched original files.
+     * A restored undo stack is used only when this holds.
+     */
+    fun undoHistoryMatches(edits: Map<String, Pes13Edits>, undo: List<Pes13Undo>): Boolean {
+        val sim = LinkedHashMap<String, Pes13Edits>()
+        for ((path, edit) in edits) if (!edit.isEmpty) sim[path] = edit
+        for (step in undo.asReversed()) {
+            val save = layout.saves[step.path] ?: return false
+            val cur = sim[step.path] ?: Pes13Edits()
+            val next = when (step.field) {
+                Pes13Undo.Field.ABILITY -> {
+                    if (step.index !in Pes13Attributes.all.indices) return false
+                    if (step.oldValue !in Pes13Attributes.MIN_VALUE.toLong()..Pes13Attributes.MAX_VALUE.toLong()) return false
+                    val original = save.abilityValue(step.index)?.toLong() ?: return false
+                    val abilities = cur.abilities.toMutableMap()
+                    if (original == step.oldValue) abilities.remove(step.index)
+                    else abilities[step.index] = step.oldValue.toInt()
+                    cur.copy(abilities = abilities)
+                }
+                Pes13Undo.Field.MONEY -> {
+                    val table = save.moneyTable ?: return false
+                    if (step.index !in 0 until table.count) return false
+                    if (step.oldValue < 0) return false
+                    val original = table.stored[step.index]
+                    val money = cur.money.toMutableMap()
+                    if (original == step.oldValue) money.remove(step.index)
+                    else money[step.index] = step.oldValue
+                    cur.copy(money = money)
+                }
+                Pes13Undo.Field.CLUB -> {
+                    val original = save.clubValue ?: return false
+                    if (step.oldValue < 0 || step.oldValue > Pes13Save.MAX_CLUB_VALUE) return false
+                    cur.copy(clubValue = if (original == step.oldValue) null else step.oldValue)
+                }
+            }
+            if (next.isEmpty) sim.remove(step.path) else sim[step.path] = next
+        }
+        return sim.isEmpty()
+    }
+
     fun undoLast(): String? {
         val step = undoStack.removeLastOrNull() ?: return null
         applyUndo(step)
@@ -372,7 +497,10 @@ class Pes13Session(val layout: Pes13Layout) {
                 if (original == step.oldValue) money.remove(step.index) else money[step.index] = step.oldValue
                 current.copy(money = money)
             }
-            Pes13Undo.Field.CLUB -> current.copy(clubValue = null)
+            Pes13Undo.Field.CLUB -> {
+                val original = layout.saves[step.path]?.clubValue
+                current.copy(clubValue = if (original == step.oldValue) null else step.oldValue)
+            }
         }
         if (next.isEmpty) applied.remove(step.path) else applied[step.path] = next
     }

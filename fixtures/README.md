@@ -33,14 +33,16 @@ fixtures/raw/pes2018.zip            PES 2018 native-port backup ZIP
 fixtures/raw/user/save1.zip         real save 1 of one career
 fixtures/raw/user/save2.zip         real save 2
 fixtures/raw/user/save3.zip         real save 3
+fixtures/raw/konami/                PES 2013 Android-port KONAMI folder files (ML01.bin, ML02.bin, BL01.bin, BL02.bin, EDIT.bin, OPTION.bin, settings.dat)
 ```
 
-The tests skip, rather than fail, when a file is absent. Without them, 36 tests skip:
+The tests skip, rather than fail, when a file is absent. Without them, 51 tests skip:
 
 | File | Suites |
 | --- | --- |
 | `pes2018.zip` | `RealSaveEditorTest` (10), `FixtureStructureTest` (13), `RealBackupFixtureTest` (3), `CareerFixtureTest` (2), `CareerSeparationTest` (3), `CareerFollowersTest` (1) |
 | `user/save1.zip` … `save3.zip` | `UserSavesTest` (4) |
+| `konami/` folder | `Pes13RealSaveTest` (5), `Pes13RealExportTest` (10) |
 
 ## What the budget tests expect
 

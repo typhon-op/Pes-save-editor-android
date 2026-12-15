@@ -3,6 +3,7 @@ package com.typhon.peseditor.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,10 +58,22 @@ fun CareerManagerCard(state: BudgetState) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Chip("ALL ML", { state.selectAllMasterLeague() }, accent = pal.accent, selected = false)
-            Chip("ALL BAL", { state.selectAllBecomeALegend() }, accent = pal.accentAlt, selected = false)
-            Chip("ALL", { state.selectAllCareers() }, accent = pal.accent, selected = false)
-            Chip("CLEAR SELECTION", { state.clearCareerSelection() }, accent = pal.textMuted, selected = false)
+            Chip(
+                "ALL ML", { state.selectAllMasterLeague() }, accent = pal.accent, selected = false,
+                modifier = Modifier.semantics { contentDescription = "Select all Master League careers" }
+            )
+            Chip(
+                "ALL BAL", { state.selectAllBecomeALegend() }, accent = pal.accentAlt, selected = false,
+                modifier = Modifier.semantics { contentDescription = "Select all Become a Legend careers" }
+            )
+            Chip(
+                "ALL", { state.selectAllCareers() }, accent = pal.accent, selected = false,
+                modifier = Modifier.semantics { contentDescription = "Select all careers" }
+            )
+            Chip(
+                "CLEAR SELECTION", { state.clearCareerSelection() }, accent = pal.textMuted, selected = false,
+                modifier = Modifier.semantics { contentDescription = "Clear career selection" }
+            )
         }
         Spacer(Modifier.height(8.dp))
 
@@ -90,32 +107,61 @@ fun CareerManagerCard(state: BudgetState) {
                     .padding(horizontal = 9.dp, vertical = 8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(22.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (cs.selected) pal.accent.copy(alpha = 0.22f) else pal.panel)
-                            .border(
-                                1.dp,
-                                if (cs.selected) pal.accent else pal.border,
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable { state.setSelected(cs.id, !cs.selected) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (cs.selected) {
-                            Text(
-                                "✓",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = pal.accent
-                            )
+                    val selectLabel = buildString {
+                        append("Select ")
+                        append(cs.displayName)
+                        append(", ")
+                        append(cs.modeLabel)
+                        append(", slot ")
+                        append(cs.slot)
+                        if (cs.club.isNotBlank()) {
+                            append(", club ")
+                            append(cs.club)
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .toggleable(
+                                value = cs.selected,
+                                role = Role.Checkbox,
+                                onValueChange = { checked -> state.setSelected(cs.id, checked) }
+                            )
+                            .semantics {
+                                contentDescription = selectLabel
+                                stateDescription = if (cs.selected) "Selected" else "Not selected"
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (cs.selected) pal.accent.copy(alpha = 0.22f) else pal.panel)
+                                .border(
+                                    1.dp,
+                                    if (cs.selected) pal.accent else pal.border,
+                                    RoundedCornerShape(6.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (cs.selected) {
+                                Text(
+                                    "✓",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = pal.accent
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(2.dp))
                     Column(
                         Modifier
                             .weight(1f)
-                            .clickable { state.setActiveCareer(cs.id) }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Edit ${cs.displayName}"
+                            ) { state.setActiveCareer(cs.id) }
                     ) {
                         Text(
                             cs.displayName,
@@ -136,7 +182,10 @@ fun CareerManagerCard(state: BudgetState) {
                                 marks.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                 color = if (cs.error != null) pal.accentAlt else pal.accent,
-                                maxLines = 1
+                                maxLines = 1,
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Career status: " + marks.joinToString(", ")
+                                }
                             )
                         }
                     }
@@ -240,10 +289,22 @@ fun Pes13CareerManagerCard(state: Pes13State) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Chip("ALL ML", { state.selectAllMasterLeague() }, accent = pal.accent, selected = false)
-            Chip("ALL BAL", { state.selectAllBecomeALegend() }, accent = pal.accentAlt, selected = false)
-            Chip("ALL", { state.selectAllCareers() }, accent = pal.accent, selected = false)
-            Chip("CLEAR SELECTION", { state.clearCareerSelection() }, accent = pal.textMuted, selected = false)
+            Chip(
+                "ALL ML", { state.selectAllMasterLeague() }, accent = pal.accent, selected = false,
+                modifier = Modifier.semantics { contentDescription = "Select all Master League careers" }
+            )
+            Chip(
+                "ALL BAL", { state.selectAllBecomeALegend() }, accent = pal.accentAlt, selected = false,
+                modifier = Modifier.semantics { contentDescription = "Select all Become a Legend careers" }
+            )
+            Chip(
+                "ALL", { state.selectAllCareers() }, accent = pal.accent, selected = false,
+                modifier = Modifier.semantics { contentDescription = "Select all careers" }
+            )
+            Chip(
+                "CLEAR SELECTION", { state.clearCareerSelection() }, accent = pal.textMuted, selected = false,
+                modifier = Modifier.semantics { contentDescription = "Clear career selection" }
+            )
         }
         Spacer(Modifier.height(8.dp))
         for (row in rows) {
@@ -275,32 +336,61 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                     .padding(horizontal = 9.dp, vertical = 8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(22.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (row.selected) pal.accent.copy(alpha = 0.22f) else pal.panel)
-                            .border(
-                                1.dp,
-                                if (row.selected) pal.accent else pal.border,
-                                RoundedCornerShape(6.dp)
-                            )
-                            .clickable { state.setSelected(row.path, !row.selected) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (row.selected) {
-                            Text(
-                                "✓",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = pal.accent
-                            )
+                    val selectLabel = buildString {
+                        append("Select ")
+                        append(row.displayName)
+                        append(", ")
+                        append(row.modeLabel)
+                        append(", slot ")
+                        append(row.slot)
+                        if (row.club.isNotBlank()) {
+                            append(", club ")
+                            append(row.club)
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .toggleable(
+                                value = row.selected,
+                                role = Role.Checkbox,
+                                onValueChange = { checked -> state.setSelected(row.path, checked) }
+                            )
+                            .semantics {
+                                contentDescription = selectLabel
+                                stateDescription = if (row.selected) "Selected" else "Not selected"
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (row.selected) pal.accent.copy(alpha = 0.22f) else pal.panel)
+                                .border(
+                                    1.dp,
+                                    if (row.selected) pal.accent else pal.border,
+                                    RoundedCornerShape(6.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (row.selected) {
+                                Text(
+                                    "✓",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = pal.accent
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(2.dp))
                     Column(
                         Modifier
                             .weight(1f)
-                            .clickable { state.setActive(row.path) }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Edit ${row.displayName}"
+                            ) { state.setActive(row.path) }
                     ) {
                         Text(
                             row.displayName,
@@ -321,7 +411,10 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                                 marks.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                 color = if (row.error != null) pal.accentAlt else pal.accent,
-                                maxLines = 1
+                                maxLines = 1,
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Career status: " + marks.joinToString(", ")
+                                }
                             )
                         }
                     }

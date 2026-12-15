@@ -510,11 +510,12 @@ fun Chip(
     onClick: () -> Unit,
     accent: Color,
     enabled: Boolean = true,
-    selected: Boolean = false
+    selected: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     val pal = LocalPalette.current
     Box(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(50))
             .background(if (selected) accent.copy(alpha = 0.18f) else pal.panelHigh.copy(alpha = 0.8f))
             .border(1.dp, accent.copy(alpha = if (enabled) 0.6f else 0.25f), RoundedCornerShape(50))

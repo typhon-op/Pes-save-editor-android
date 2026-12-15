@@ -263,7 +263,14 @@ class SessionStore(
     /** Writes and replaces CURRENT with [text], then syncs the session directory. */
     private fun publishRecord(generation: Long, session: Session, text: String): Outcome {
         val tmp = File(dir, "CURRENT.$generation.tmp")
-        sync.writeDurable(tmp, text.toByteArray(Charsets.UTF_8))
+        try {
+            sync.writeDurable(tmp, text.toByteArray(Charsets.UTF_8))
+        } catch (e: SaveException) {
+            throw e
+        } catch (e: Exception) {
+            tmp.delete()
+            throw SaveException("The commit record could not be written. Nothing was committed.", e)
+        }
         val readBack = readCommit(tmp)
         if (readBack == null || readBack.generation != generation || readBack.session != session) {
             tmp.delete()

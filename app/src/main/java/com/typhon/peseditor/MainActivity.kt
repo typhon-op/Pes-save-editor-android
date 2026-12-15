@@ -24,6 +24,7 @@ import com.typhon.peseditor.export.MediaExport
 import com.typhon.peseditor.export.MediaStoreGateway
 import com.typhon.peseditor.export.SafExport
 import com.typhon.peseditor.pes13.SafFolder
+import com.typhon.peseditor.save.Pes13SessionStore
 import com.typhon.peseditor.save.SaveStore
 import com.typhon.peseditor.save.SessionStore
 import com.typhon.peseditor.save.SnapshotStore
@@ -73,11 +74,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
             val pes13 = remember {
+                val pes13Root = File(applicationContext.filesDir, "pes13")
                 Pes13State(
                     scope = scope,
-                    backupRoot = File(applicationContext.filesDir, "pes13/backups"),
+                    backupRoot = File(pes13Root, "backups"),
                     // PES 2013 keeps its own currency key, apart from the other two games.
-                    currencyStorage = CurrencyStore(applicationContext)
+                    currencyStorage = CurrencyStore(applicationContext),
+                    sessions = Pes13SessionStore(pes13Root, File(pes13Root, "backups"))
                 )
             }
             // The selected game survives a rotation. PES 2017/2018 share the native workspace;
@@ -103,6 +106,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 state.restoreSession()
+                pes13.restoreSession()
                 state.refreshStorage()
                 val recovery = withContext(Dispatchers.IO) { exporter.recover() }
                 state.reportRecovery(recovery)

@@ -3,9 +3,10 @@ package com.typhon.peseditor.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.typhon.peseditor.core.Hashing
 import com.typhon.peseditor.pes13.LocalFolder
+import com.typhon.peseditor.pes13.Pes13AbilityOp
 import com.typhon.peseditor.pes13.Pes13Attributes
+import com.typhon.peseditor.pes13.Pes13ClubOp
 import com.typhon.peseditor.pes13.Pes13Detect
 import com.typhon.peseditor.pes13.Pes13Exception
 import com.typhon.peseditor.pes13.Pes13ExportResult
@@ -17,12 +18,18 @@ import com.typhon.peseditor.pes13.Pes13Layout
 import com.typhon.peseditor.pes13.Pes13Save
 import com.typhon.peseditor.pes13.Pes13Session
 import com.typhon.peseditor.pes13.Pes13TreeFile
+import com.typhon.peseditor.pes13.SafFolder
 import com.typhon.peseditor.save.CareerCatalog
 import com.typhon.peseditor.save.Pes13Currency
-import com.typhon.peseditor.pes13.SafFolder
+import com.typhon.peseditor.save.Pes13Record
+import com.typhon.peseditor.save.Pes13SessionStore
+import com.typhon.peseditor.save.Pes13UiState
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -46,14 +53,24 @@ data class Pes13CareerRow(
  *
  * Every career file of the folder (for example ML01.bin, ML02.bin, BL01.bin and BL02.bin) is
  * its own career with its own selection, drafts, applied edits and undo stack. The imported
- * folder is copied once to the app's private storage before the first change.
+ * folder is copied once to the app's private storage before the first change, and every applied
+ * change is committed through [Pes13SessionStore] before it is shown as applied.
  */
 class Pes13State(
     private val scope: CoroutineScope,
     private val backupRoot: File,
-    private val currencyStorage: CurrencyStorage = MemoryCurrencyStorage()
+    private val currencyStorage: CurrencyStorage = MemoryCurrencyStorage(),
+    private val sessions: Pes13SessionStore? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val currencies = Pes13CurrencyBook(currencyStorage)
+
+    /** Serializes commits and the small UI state writes. */
+    private val persistLock = Mutex()
+    private var committedGeneration: Long? = null
+    private var currentFolderHash: String? = null
+    private var stateVersion = 0L
+    private var stateWrittenVersion = -1L
 
     var currency by mutableStateOf(Pes13Currency.UNKNOWN)
         private set
@@ -87,6 +104,7 @@ class Pes13State(
         // The club drafts were typed in the old currency, so they are dropped rather than misread.
         clubDraftsByPath = emptyMap()
         banner = "Currency set to ${next.displayName}. The stored values are unchanged."
+        scheduleStateSave()
     }
 
     /** What the game shows for a Euro-reference value, or null when it cannot show it exactly. */
@@ -155,7 +173,8 @@ class Pes13State(
 
     val canExport: Boolean get() = session != null && busy == null
 
-    val canUndo: Boolean get() = session?.canUndo == true
+    /** True only when the active career itself has an undo step. */
+    val canUndo: Boolean get() = activePath?.let { session?.canUndoFor(it) } == true
 
     /** The save the editing cards show: the active career file. */
     val activeSave: Pes13Save? get() = activePath?.let { layout?.saves?.get(it) }
@@ -210,28 +229,40 @@ class Pes13State(
     }
 
     fun setActive(path: String) {
-        if (layout?.saves?.containsKey(path) == true) activePath = path
+        if (layout?.saves?.containsKey(path) == true && path != activePath) {
+            activePath = path
+            scheduleStateSave()
+        }
     }
 
     fun setSelected(path: String, selected: Boolean) {
         if (layout?.saves?.containsKey(path) != true) return
-        selectedPaths = if (selected) selectedPaths + path else selectedPaths - path
+        val next = if (selected) selectedPaths + path else selectedPaths - path
+        if (next == selectedPaths) return
+        selectedPaths = next
+        scheduleStateSave()
     }
 
     fun selectAllMasterLeague() {
-        selectedPaths = selectedPaths + mlPaths()
+        updateSelection(selectedPaths + mlPaths())
     }
 
     fun selectAllBecomeALegend() {
-        selectedPaths = selectedPaths + balPaths()
+        updateSelection(selectedPaths + balPaths())
     }
 
     fun selectAllCareers() {
-        selectedPaths = careerPaths().toSet()
+        updateSelection(careerPaths().toSet())
     }
 
     fun clearCareerSelection() {
-        selectedPaths = emptySet()
+        updateSelection(emptySet())
+    }
+
+    private fun updateSelection(next: Set<String>) {
+        if (next == selectedPaths) return
+        selectedPaths = next
+        scheduleStateSave()
     }
 
     private fun careerPaths(): List<String> =
@@ -259,17 +290,40 @@ class Pes13State(
         run("Reading the folder") {
             val files = reader.readAll()
             val layout = Pes13Detect.detect(files, reader.label)
-            val backup = writeBackup(layout)
-            apply(layout, reader.label)
-            backupText = backup
-            banner = "Loaded ${layout.summary()} from ${reader.label}."
+            val store = sessions
+                ?: throw Pes13Exception("Session storage is not available. Nothing was imported.")
+            val id = store.ensureBackup(layout)
+            val rows = CareerCatalog.forPes13(layout)
+            val selection = rows.map { it.dataPath }
+            val active = rows.firstOrNull()?.dataPath
+            val generation = store.nextGeneration()
+            val outcome = store.commit(
+                generation = generation,
+                folderHash = id,
+                sourceLabel = reader.label,
+                selection = selection,
+                activePath = active,
+                edits = emptyMap(),
+                undo = emptyList()
+            )
+            apply(layout, reader.label, generation, id)
+            persistStateNow(store)
+            val total = layout.originals.values.sumOf { it.size.toLong() }
+            backupText = "Backup: ${layout.originals.size} file(s), ${total / (1024 * 1024.0)} MB, id ${id.take(12)}…"
+            banner = if (outcome is Pes13SessionStore.Outcome.Unconfirmed) {
+                "Loaded ${layout.summary()} from ${reader.label}. The storage did not confirm the session record. It will be checked at the next start."
+            } else {
+                "Loaded ${layout.summary()} from ${reader.label}."
+            }
         }
     }
 
-    private fun apply(layout: Pes13Layout, label: String) {
+    private fun apply(layout: Pes13Layout, label: String, generation: Long, folderHash: String) {
         this.layout = layout
         this.session = Pes13Session(layout)
         this.sourceLabel = label
+        committedGeneration = generation
+        currentFolderHash = folderHash
         val rows = CareerCatalog.forPes13(layout)
         this.selectedPaths = rows.map { it.dataPath }.toSet()
         this.activePath = rows.firstOrNull()?.dataPath
@@ -281,25 +335,192 @@ class Pes13State(
         this.reimportIssues = emptyList()
     }
 
-    /** Copies the imported folder into private storage, verified by SHA-256 per file. */
-    private fun writeBackup(layout: Pes13Layout): String {
-        val id = Pes13Session.folderHash(layout.originals)
-        val target = File(backupRoot, id)
-        if (!File(target, ".verified").isFile) {
-            target.mkdirs()
-            for ((path, bytes) in layout.originals) {
-                val file = File(target, path)
-                file.parentFile?.mkdirs()
-                if (file.isFile && Hashing.sha256(file.readBytes()) == Hashing.sha256(bytes)) continue
-                file.writeBytes(bytes)
-                if (Hashing.sha256(file.readBytes()) != Hashing.sha256(bytes)) {
-                    throw Pes13Exception("The backup of $path could not be verified.")
+    // ------------------------------------------------------------------ restore
+
+    /** Restores the last committed session after a process death, without re-importing. */
+    fun restoreSession() {
+        val store = sessions ?: return
+        if (busy != null) return
+        busy = "Restoring session"
+        scope.launch {
+            try {
+                val outcome = withContext(ioDispatcher) {
+                    when (val loaded = store.load()) {
+                        Pes13SessionStore.Load.Empty -> RestoreOutcome.Empty
+                        is Pes13SessionStore.Load.Rejected -> RestoreOutcome.Rejected(loaded.reason)
+                        is Pes13SessionStore.Load.Ok -> prepareRestore(store, loaded)
+                    }
+                }
+                when (outcome) {
+                    RestoreOutcome.Empty -> Unit
+                    is RestoreOutcome.Rejected -> {
+                        lastError = "The PES 2013 session could not be restored: ${outcome.reason} " +
+                            "The recovery files were kept."
+                    }
+                    is RestoreOutcome.Ok -> publishRestore(outcome)
+                }
+            } catch (e: Exception) {
+                lastError = "The PES 2013 session could not be restored: " +
+                    "${e.message ?: "The stored files could not be read."} The recovery files were kept."
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    private sealed interface RestoreOutcome {
+        data object Empty : RestoreOutcome
+        data class Rejected(val reason: String) : RestoreOutcome
+        class Ok(
+            val layout: Pes13Layout,
+            val session: Pes13Session,
+            val record: Pes13Record,
+            val state: Pes13UiState?,
+            val previousGeneration: Boolean,
+            val undoReset: Boolean,
+            val undoResetReason: String?
+        ) : RestoreOutcome
+    }
+
+    private fun prepareRestore(
+        store: Pes13SessionStore,
+        loaded: Pes13SessionStore.Load.Ok
+    ): RestoreOutcome {
+        val record = loaded.record
+        val originals = store.readBackupFiles(record.folderHash)
+            ?: return RestoreOutcome.Rejected("The stored original folder is missing or damaged.")
+        val layout = try {
+            Pes13Detect.detect(
+                originals.map { (path, bytes) -> Pes13TreeFile(path, bytes) },
+                record.sourceLabel
+            )
+        } catch (e: Pes13Exception) {
+            return RestoreOutcome.Rejected(
+                "The stored original folder is no longer a PES 2013 folder (${e.message})."
+            )
+        }
+        val session = Pes13Session(layout)
+        session.restoreState(record.edits, record.undo)
+        val uiState = store.loadState(record)?.let { sanitizeState(layout, it) }
+        return RestoreOutcome.Ok(
+            layout = layout,
+            session = session,
+            record = record,
+            state = uiState,
+            previousGeneration = loaded.previousGeneration,
+            undoReset = loaded.undoReset,
+            undoResetReason = loaded.undoResetReason
+        )
+    }
+
+    private fun sanitizeState(layout: Pes13Layout, state: Pes13UiState): Pes13UiState {
+        val validPaths = layout.saves.keys
+        val selection = state.selection.filter { it in validPaths }.distinct()
+        val active = state.activePath?.takeIf { it in validPaths }
+        val abilities = LinkedHashMap<String, Map<Int, String>>()
+        for ((path, drafts) in state.abilityDrafts) {
+            val save = layout.saves[path]?.takeIf {
+                it.kind == Pes13Kind.BECOME_A_LEGEND && it.abilityBlock != null
+            } ?: continue
+            val kept = drafts.filterKeys { it in Pes13Attributes.all.indices && save.abilityValue(it) != null }
+            if (kept.isNotEmpty()) abilities[path] = kept
+        }
+        val clubs = state.clubDrafts.filter { (path, text) ->
+            val save = layout.saves[path]
+            text.isNotBlank() && save?.kind == Pes13Kind.MASTER_LEAGUE && save.clubValue != null
+        }
+        return Pes13UiState(
+            generation = state.generation,
+            folderHash = state.folderHash,
+            selection = selection,
+            activePath = active,
+            abilityDrafts = abilities,
+            clubDrafts = clubs
+        )
+    }
+
+    private fun publishRestore(outcome: RestoreOutcome.Ok) {
+        val record = outcome.record
+        val layout = outcome.layout
+        this.layout = layout
+        this.session = outcome.session
+        this.sourceLabel = record.sourceLabel
+        this.committedGeneration = record.generation
+        this.currentFolderHash = record.folderHash
+        val state = outcome.state
+        val validPaths = layout.saves.keys
+        this.selectedPaths = when {
+            state != null -> state.selection.toSet()
+            else -> record.selection.filter { it in validPaths }.toSet()
+        }
+        this.activePath = state?.activePath
+            ?: record.activePath?.takeIf { it in validPaths }
+            ?: CareerCatalog.forPes13(layout).firstOrNull()?.dataPath
+        this.abilityDraftsByPath = state?.abilityDrafts ?: emptyMap()
+        this.clubDraftsByPath = state?.clubDrafts ?: emptyMap()
+        this.careerErrors = emptyMap()
+        this.exportResult = null
+        this.exportNote = null
+        this.reimportIssues = emptyList()
+        val total = layout.originals.values.sumOf { it.size.toLong() }
+        backupText = "Backup: ${layout.originals.size} file(s), ${total / (1024 * 1024.0)} MB, id ${record.folderHash.take(12)}…"
+        banner = when {
+            outcome.previousGeneration ->
+                "The last session was damaged. The previous committed session was restored for ${layout.saves.size} career(s)."
+            outcome.undoReset ->
+                "Session restored for ${layout.saves.size} career(s). ${outcome.undoResetReason ?: Pes13SessionStore.UNDO_RESET_REASON}"
+            else ->
+                "Session restored for ${layout.saves.size} career(s). Drafts are kept apart from applied changes."
+        }
+    }
+
+    // --------------------------------------------------------------- persistence
+
+    private fun currentUiState(): Pes13UiState? {
+        val generation = committedGeneration ?: return null
+        val hash = currentFolderHash ?: return null
+        return Pes13UiState(
+            generation = generation,
+            folderHash = hash,
+            selection = selectedPaths.toList(),
+            activePath = activePath,
+            abilityDrafts = abilityDraftsByPath,
+            clubDrafts = clubDraftsByPath
+        )
+    }
+
+    /** Writes drafts, selection and active career without touching applied edits. */
+    private fun scheduleStateSave(store: Pes13SessionStore? = null) {
+        val target = store ?: sessions ?: return
+        val state = currentUiState() ?: return
+        val version = ++stateVersion
+        scope.launch {
+            persistLock.withLock {
+                withContext(ioDispatcher) {
+                    if (version < stateWrittenVersion) return@withContext
+                    if (committedGeneration != state.generation || currentFolderHash != state.folderHash) {
+                        return@withContext
+                    }
+                    val ok = target.saveState(state)
+                    stateWrittenVersion = version
+                    if (!ok) {
+                        lastError = "The drafts could not be stored on this device. They are kept in memory."
+                    }
                 }
             }
-            File(target, ".verified").writeText(id)
         }
-        val total = layout.originals.values.sumOf { it.size.toLong() }
-        return "Backup: ${layout.originals.size} file(s), ${total / (1024 * 1024.0)} MB, id ${id.take(12)}…"
+    }
+
+    /** Used inside an IO block that already holds [persistLock]. */
+    private fun persistStateNow(store: Pes13SessionStore) {
+        val state = currentUiState() ?: return
+        val version = ++stateVersion
+        if (version < stateWrittenVersion) return
+        val ok = store.saveState(state)
+        stateWrittenVersion = version
+        if (!ok) {
+            lastError = "The drafts could not be stored on this device. They are kept in memory."
+        }
     }
 
     // ------------------------------------------------------------------- edits
@@ -315,6 +536,7 @@ class Pes13State(
             abilityDraftsByPath + (path to next)
         }
         if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
+        scheduleStateSave()
     }
 
     /** Drafts the club value of the active Master League career. */
@@ -327,15 +549,30 @@ class Pes13State(
             clubDraftsByPath + (path to digits)
         }
         if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
+        scheduleStateSave()
     }
 
-    /** Applies every draft of every selected career in one all-or-nothing step. */
+    private class SaveResult(
+        val outcome: Pes13SessionStore.Outcome?,
+        val error: String?
+    )
+
+    /** Applies every draft of every selected career in one committed, all-or-nothing step. */
     fun saveChanges() {
+        if (busy != null) return
         val session = session ?: run {
             lastError = "Import a PES 2013 folder first."
             return
         }
         val layout = layout ?: return
+        val store = sessions ?: run {
+            lastError = "Session storage is not available. Nothing was saved."
+            return
+        }
+        val hash = currentFolderHash ?: run {
+            lastError = "The stored original folder is not available. Nothing was saved."
+            return
+        }
         val rows = CareerCatalog.forPes13(layout)
         val selectedRows = rows.filter { it.dataPath in selectedPaths }
         if (selectedRows.isEmpty()) {
@@ -345,11 +582,8 @@ class Pes13State(
         careerErrors = emptyMap()
         lastError = null
 
-        class AbilityOp(val path: String, val index: Int, val value: Int)
-        class ClubOp(val path: String, val stored: Long)
-
-        val abilityOps = ArrayList<AbilityOp>()
-        val clubOps = ArrayList<ClubOp>()
+        val abilityOps = ArrayList<Pes13AbilityOp>()
+        val clubOps = ArrayList<Pes13ClubOp>()
         var anyDraft = false
 
         fun fail(path: String, displayName: String, reason: String) {
@@ -357,7 +591,7 @@ class Pes13State(
             lastError = "$displayName ($path): $reason"
         }
 
-        // Validate every selected career before anything is written to the session.
+        // Validate every selected career and every ability index before anything is changed.
         for (ref in selectedRows) {
             val path = ref.dataPath
             val save = layout.saves[path] ?: continue
@@ -369,13 +603,17 @@ class Pes13State(
                     return
                 }
                 for ((index, text) in abilities) {
+                    val name = Pes13Attributes.all.getOrNull(index)?.name
+                    if (name == null || save.abilityValue(index) == null) {
+                        fail(path, ref.displayName, "Unknown ability index $index.")
+                        return
+                    }
                     val value = text.trim().toIntOrNull()
                     if (value == null || value !in Pes13Attributes.MIN_VALUE..Pes13Attributes.MAX_VALUE) {
-                        val name = Pes13Attributes.all.getOrNull(index)?.name ?: "Ability"
                         fail(path, ref.displayName, "$name must be 1 to 99.")
                         return
                     }
-                    abilityOps.add(AbilityOp(path, index, value))
+                    abilityOps.add(Pes13AbilityOp(path, index, value))
                 }
             }
             val clubText = clubDraftsByPath[path].orEmpty().trim()
@@ -411,7 +649,7 @@ class Pes13State(
                     fail(path, ref.displayName, "The club value is larger than this save can hold.")
                     return
                 }
-                clubOps.add(ClubOp(path, stored))
+                clubOps.add(Pes13ClubOp(path, stored))
             }
         }
         if (!anyDraft) {
@@ -419,49 +657,194 @@ class Pes13State(
             return
         }
 
-        // Every selected career passed validation. Apply the whole batch now.
-        for (op in abilityOps) {
-            val issue = session.setAbility(op.path, op.index, op.value)
-            if (issue != null) {
-                fail(op.path, op.path, issue)
-                return
+        val before = session.snapshot()
+        val label = sourceLabel ?: layout.rootLabel
+        busy = "Saving changes"
+        scope.launch {
+            try {
+                val result = withContext(ioDispatcher) {
+                    persistLock.withLock {
+                        val issue = session.applyBatch(abilityOps, clubOps)
+                        if (issue != null) {
+                            session.restore(before)
+                            return@withLock SaveResult(
+                                null,
+                                "the batch was refused ($issue)"
+                            )
+                        }
+                        val generation = store.nextGeneration()
+                        val outcome = try {
+                            store.commit(
+                                generation = generation,
+                                folderHash = hash,
+                                sourceLabel = label,
+                                selection = selectedPaths.toList(),
+                                activePath = activePath,
+                                edits = LinkedHashMap(session.applied),
+                                undo = session.undoSteps()
+                            )
+                        } catch (e: Exception) {
+                            session.restore(before)
+                            return@withLock SaveResult(
+                                null,
+                                e.message ?: "The session could not be stored."
+                            )
+                        }
+                        committedGeneration = generation
+                        SaveResult(outcome, null)
+                    }
+                }
+                if (result.error != null) {
+                    lastError = "The save was not applied: ${result.error} No career in the batch was changed."
+                } else {
+                    // Drafts of the selected careers are now applied; unselected drafts stay.
+                    for (ref in selectedRows) {
+                        abilityDraftsByPath = abilityDraftsByPath - ref.dataPath
+                        clubDraftsByPath = clubDraftsByPath - ref.dataPath
+                    }
+                    val changedCareers = selectedRows.count { ref ->
+                        session.editsFor(ref.dataPath).isEmpty.not()
+                    }
+                    banner = when {
+                        result.outcome is Pes13SessionStore.Outcome.Unconfirmed ->
+                            "Changes saved, but the storage did not confirm the commit. " +
+                                "It will be checked at the next start."
+                        session.hasChanges ->
+                            "${session.changedValueCount} value(s) are in the working copy for $changedCareers " +
+                                "career(s). Export the folder to write them."
+                        else -> "No value changed."
+                    }
+                    scheduleStateSave(store)
+                }
+            } catch (e: Exception) {
+                session.restore(before)
+                lastError = "The save was not applied: " +
+                    "${e.message ?: "The session could not be stored."} No career in the batch was changed."
+            } finally {
+                busy = null
             }
-        }
-        for (op in clubOps) {
-            val issue = session.setClubValue(op.path, op.stored)
-            if (issue != null) {
-                fail(op.path, op.path, issue)
-                return
-            }
-        }
-        // Drafts of the selected careers are now applied; drafts of unselected careers stay.
-        for (ref in selectedRows) {
-            abilityDraftsByPath = abilityDraftsByPath - ref.dataPath
-            clubDraftsByPath = clubDraftsByPath - ref.dataPath
-        }
-        val changedCareers = selectedRows.count { ref ->
-            session.editsFor(ref.dataPath).isEmpty.not()
-        }
-        banner = if (session.hasChanges) {
-            "${session.changedValueCount} value(s) are in the working copy for $changedCareers " +
-                "career(s). Export the folder to write them."
-        } else {
-            "No value changed."
         }
     }
 
-    /** Undoes the last applied change of the active career. */
+    // ------------------------------------------------------------------- undo
+
+    private sealed interface MutationResult {
+        data class Noop(val message: String) : MutationResult
+        data class Failed(val error: String) : MutationResult
+        data class Done(val outcome: Pes13SessionStore.Outcome, val message: String) : MutationResult
+    }
+
+    /**
+     * Runs [mutate] on the session, commits the result as a new generation, and publishes
+     * [onSuccess] only after the commit was written. On failure the session is rolled back.
+     */
+    private fun launchMutation(
+        busyLabel: String,
+        failPrefix: String,
+        mutate: () -> String?,
+        onSuccess: (String) -> Unit = {},
+        noopMessage: String? = null
+    ) {
+        if (busy != null) return
+        val session = session ?: return
+        val store = sessions ?: run {
+            lastError = "$failPrefix: session storage is not available. Nothing was changed."
+            return
+        }
+        val hash = currentFolderHash ?: run {
+            lastError = "$failPrefix: the stored original folder is not available. Nothing was changed."
+            return
+        }
+        val label = sourceLabel ?: layout?.rootLabel ?: "KONAMI"
+        val before = session.snapshot()
+        busy = busyLabel
+        scope.launch {
+            try {
+                val result = withContext(ioDispatcher) {
+                    persistLock.withLock {
+                        val message = try {
+                            mutate()
+                        } catch (e: Exception) {
+                            session.restore(before)
+                            return@withLock MutationResult.Failed(e.message ?: "The operation failed.")
+                        }
+                        if (message == null) {
+                            return@withLock MutationResult.Noop(noopMessage ?: "Nothing to undo.")
+                        }
+                        val generation = store.nextGeneration()
+                        val outcome = try {
+                            store.commit(
+                                generation = generation,
+                                folderHash = hash,
+                                sourceLabel = label,
+                                selection = selectedPaths.toList(),
+                                activePath = activePath,
+                                edits = LinkedHashMap(session.applied),
+                                undo = session.undoSteps()
+                            )
+                        } catch (e: Exception) {
+                            session.restore(before)
+                            return@withLock MutationResult.Failed(
+                                e.message ?: "The session could not be stored."
+                            )
+                        }
+                        committedGeneration = generation
+                        MutationResult.Done(outcome, message)
+                    }
+                }
+                when (result) {
+                    is MutationResult.Noop -> banner = result.message
+                    is MutationResult.Failed ->
+                        lastError = "$failPrefix: ${result.error} Nothing was changed."
+                    is MutationResult.Done -> {
+                        if (result.outcome is Pes13SessionStore.Outcome.Unconfirmed) {
+                            banner = "Changes saved, but the storage did not confirm the commit. " +
+                                "It will be checked at the next start."
+                        } else {
+                            onSuccess(result.message)
+                            banner = result.message
+                        }
+                        scheduleStateSave(store)
+                    }
+                }
+            } catch (e: Exception) {
+                session.restore(before)
+                lastError = "$failPrefix: ${e.message ?: "The operation failed."} Nothing was changed."
+            } finally {
+                busy = null
+            }
+        }
+    }
+
+    /** Undoes the last applied change of the active career only. Never touches another file. */
     fun undoLast() {
         val session = session ?: return
-        val label = activePath?.let { session.undoLastFor(it) } ?: session.undoLast()
-        banner = if (label != null) "Undid $label." else "Nothing to undo."
+        val path = activePath
+        if (path == null || !session.canUndoFor(path)) {
+            banner = "Nothing to undo."
+            return
+        }
+        launchMutation(
+            busyLabel = "Undoing",
+            failPrefix = "The undo was not applied",
+            mutate = { session.undoLastFor(path)?.let { "Undid $it." } },
+            noopMessage = "Nothing to undo."
+        )
     }
 
     /** Undoes the last applied change of one career only. */
     fun undoCareerLast(path: String) {
         val session = session ?: return
-        val label = session.undoLastFor(path)
-        banner = if (label != null) "Undid $label." else "Nothing to undo for that career."
+        if (!session.canUndoFor(path)) {
+            banner = "Nothing to undo for that career."
+            return
+        }
+        launchMutation(
+            busyLabel = "Undoing",
+            failPrefix = "The undo was not applied",
+            mutate = { session.undoLastFor(path)?.let { "Undid $it." } },
+            noopMessage = "Nothing to undo for that career."
+        )
     }
 
     /** Drops the drafts of one career only. Applied changes stay in the working copy. */
@@ -470,27 +853,48 @@ class Pes13State(
         clubDraftsByPath = clubDraftsByPath - path
         if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
         banner = "Drafts dropped for that career. Applied changes stay in memory."
+        scheduleStateSave()
     }
 
     /** Reverts one career to the imported values. Other careers are kept. */
     fun revertCareer(path: String) {
-        session?.revert(path)
-        abilityDraftsByPath = abilityDraftsByPath - path
-        clubDraftsByPath = clubDraftsByPath - path
-        if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
-        banner = "Reverted that career to the values in the save."
+        val session = session ?: return
+        if (busy != null) return
+        launchMutation(
+            busyLabel = "Reverting",
+            failPrefix = "The revert was not applied",
+            mutate = {
+                session.revert(path)
+                "Reverted that career to the values in the save."
+            },
+            onSuccess = {
+                abilityDraftsByPath = abilityDraftsByPath - path
+                clubDraftsByPath = clubDraftsByPath - path
+                if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
+            }
+        )
     }
 
     /** Reverts every career and drops every draft. */
     fun revertAll() {
-        session?.revertAll()
-        abilityDraftsByPath = emptyMap()
-        clubDraftsByPath = emptyMap()
-        careerErrors = emptyMap()
-        exportResult = null
-        exportNote = null
-        reimportIssues = emptyList()
-        banner = "Every edit was dropped. The imported folder is unchanged."
+        val session = session ?: return
+        if (busy != null) return
+        launchMutation(
+            busyLabel = "Reverting",
+            failPrefix = "The revert was not applied",
+            mutate = {
+                session.revertAll()
+                "Every edit was dropped. The imported folder is unchanged."
+            },
+            onSuccess = {
+                abilityDraftsByPath = emptyMap()
+                clubDraftsByPath = emptyMap()
+                careerErrors = emptyMap()
+                exportResult = null
+                exportNote = null
+                reimportIssues = emptyList()
+            }
+        )
     }
 
     // ------------------------------------------------------------------ export
@@ -556,7 +960,7 @@ class Pes13State(
         lastError = null
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { block() }
+                withContext(ioDispatcher) { block() }
             } catch (e: Pes13Exception) {
                 lastError = e.message
             } catch (e: Exception) {
@@ -569,4 +973,10 @@ class Pes13State(
 
     /** Reads a folder on this device without the picker, for the automated check. */
     fun importLocalFolder(folder: File) = importFolder(LocalFolder(folder, folder.name))
+
+    internal fun committedGenerationForTest(): Long? = committedGeneration
+
+    internal fun draftsPendingCountForTest(): Int =
+        abilityDraftsByPath.values.count { it.isNotEmpty() } +
+            clubDraftsByPath.values.count { it.isNotBlank() }
 }

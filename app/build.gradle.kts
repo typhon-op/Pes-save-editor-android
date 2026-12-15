@@ -85,6 +85,7 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
         unitTests.all {
             // The largest fixture is a 12 MB payload; 1.5 GB is ample and keeps the test JVM
             // inside the memory of a small build host (a 3 GB heap got the daemon OOM-killed).
@@ -114,4 +115,10 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+
+    // Compose UI tests run on the JVM with Robolectric, so no emulator is needed.
+    testImplementation("org.robolectric:robolectric:4.12.2")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
