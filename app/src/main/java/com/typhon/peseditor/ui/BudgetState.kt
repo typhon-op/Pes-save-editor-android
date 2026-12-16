@@ -231,7 +231,7 @@ class BudgetState(
     /** Applies a quick-fill chip to the active Master League new salary draft. */
     fun quickFillSalary(amount: Long?) {
         val cs = activeMl ?: return
-        val start = cs.originalValues ?: return
+        val start = cs.appliedValues ?: cs.originalValues ?: return
         val base = parse(cs.salaryNewDraft) ?: parse(cs.salaryCurrentDraft)
             ?: currency.displayOrNull(start.salaryCap) ?: return
         val next = QuickFill.apply(base, amount, displayedMax, displayedStep)
@@ -446,14 +446,16 @@ class BudgetState(
 
     /** The cap the drafts of one career ask for, or null when unusable. */
     private fun plannedCapOf(cs: CareerState): Long? {
-        val start = cs.originalValues ?: return null
+        // The wage arithmetic starts from the latest applied cap, not the imported one, so a
+        // second salary edit and a repeated Save Changes both use the current state.
+        val base = cs.appliedValues ?: cs.originalValues ?: return null
         val currentShown = parse(cs.salaryCurrentDraft) ?: return null
         val wantedShown = parse(cs.salaryNewDraft) ?: return null
         val current = currency.units(currentShown) ?: return null
         val wanted = currency.units(wantedShown) ?: return null
         val fmt = budgetFor(cs)
         if (!fmt.storesExactly(current) || !fmt.storesExactly(wanted)) return null
-        return fmt.capFor(start.salaryCap, current, wanted)
+        return fmt.capFor(base.salaryCap, current, wanted)
     }
 
     /** The cap the active career's drafts ask for, or the applied/imported cap when empty. */
@@ -482,16 +484,21 @@ class BudgetState(
             val parts = ArrayList<String>()
             if (start != null) {
                 val base = cs.appliedValues ?: start
-                val draftTransfer = draftTransferOf(cs)
                 val shownBaseTransfer = currency.displayOrNull(base.transfer)
                 val transferText = cs.transferDraft.trim()
-                if (draftTransfer != null && quantise(draftTransfer) != base.transfer) {
-                    val shown = parse(cs.transferDraft)?.let { currency.displayOrNull(currency.units(it) ?: 0L) }
-                    parts.add(
-                        "Transfer budget: ${moneyText(shownBaseTransfer)} → ${moneyText(shown)}"
-                    )
-                } else if (transferText != shownBaseTransfer?.toString().orEmpty()) {
-                    parts.add("Transfer budget: draft is not valid")
+                val canonicalTransfer = shownBaseTransfer?.toString().orEmpty()
+                if (transferText != canonicalTransfer) {
+                    val draftTransfer = draftTransferOf(cs)
+                    if (draftTransfer != null && quantise(draftTransfer) != base.transfer) {
+                        val shown = parse(cs.transferDraft)?.let {
+                            currency.displayOrNull(currency.units(it) ?: 0L)
+                        }
+                        parts.add(
+                            "Transfer budget: ${moneyText(shownBaseTransfer)} → ${moneyText(shown)}"
+                        )
+                    } else if (draftTransfer == null) {
+                        parts.add("Transfer budget: draft is not valid")
+                    }
                 }
 
                 val salaryDrafts = cs.salaryCurrentDraft.isNotBlank() || cs.salaryNewDraft.isNotBlank()
@@ -820,12 +827,36 @@ class BudgetState(
     // -------------------------------------------------------------- editing
 
     /** One edited payload, with the values that must read back from it. */
-    private class Edit(val payload: ByteArray, val ml: MlBudget.Values?, val focus: Int?)
+    private class Edit(
+        val payload: ByteArray,
+        val ml: MlBudget.Values?,
+        val focus: Int?,
+        val skipped: List<String> = emptyList()
+    )
 
     private fun fail(cs: CareerState, reason: String): Edit? {
         cs.error = reason
-        lastError = "${careerName(cs)}: $reason"
+        lastError = if (reason.contains(careerName(cs))) reason else "${careerName(cs)}: $reason"
         return null
+    }
+
+    private fun transferInvalidMessage(cs: CareerState): String =
+        "Transfer Budget is invalid for ${careerName(cs)}. Enter a transfer budget the game can show: " +
+            "a multiple of $displayedStep, up to $displayedMax ($currencyLabel)."
+
+    private fun salaryInvalidMessage(cs: CareerState, base: MlBudget.Values): String {
+        val capShown = currency.displayOrNull(base.salaryCap)?.let { moneyText(it) } ?: "—"
+        val detail = when {
+            cs.salaryCurrentDraft.isBlank() ->
+                "Enter the current Salary Budget the game shows now (0 to $capShown) and a new " +
+                    "Salary Budget up to $displayedMax, in steps of $displayedStep."
+            cs.salaryNewDraft.isBlank() ->
+                "Enter the new Salary Budget up to $displayedMax, in steps of $displayedStep."
+            else ->
+                "Enter the current Salary Budget the game shows now (0 to $capShown) and a new " +
+                    "Salary Budget up to $displayedMax, in steps of $displayedStep."
+        }
+        return "Salary Budget is invalid for ${careerName(cs)}. $detail ($currencyLabel)."
     }
 
     private fun allowedBudgetRanges(fmt: BudgetFormat): List<IntRange> = buildList {
@@ -857,43 +888,59 @@ class BudgetState(
             }
             return null
         }
-        val transfer = draftTransferOf(cs)
-        if (transfer == null) {
-            return fail(
-                cs,
-                "Enter a transfer budget the game can show: a multiple of $displayedStep, " +
-                    "up to $displayedMax ($currencyLabel)."
-            )
+        val base = cs.appliedValues ?: start
+        val source = cs.working ?: cs.pkg.bytes
+
+        // Each field is validated only when its draft asks for a change. An untouched draft is
+        // never treated as an edit, even when the field text is empty or the other field changes.
+        val canonicalTransfer = currency.displayOrNull(base.transfer)?.toString().orEmpty()
+        val transferEdited = cs.transferDraft.trim() != canonicalTransfer
+        val transferDraft = if (transferEdited) draftTransferOf(cs) else base.transfer
+        val transferProblem = if (transferEdited && transferDraft == null) {
+            transferInvalidMessage(cs)
+        } else null
+
+        val salaryEdited = cs.salaryCurrentDraft.isNotBlank() || cs.salaryNewDraft.isNotBlank()
+        val plannedCap = if (salaryEdited) plannedCapOf(cs) else base.salaryCap
+        val salaryProblem = if (salaryEdited && plannedCap == null) {
+            salaryInvalidMessage(cs, base)
+        } else null
+
+        val newTransfer = if (transferEdited && transferDraft != null) {
+            quantise(transferDraft)
+        } else base.transfer
+        val newCap = if (salaryEdited && plannedCap != null) quantise(plannedCap) else base.salaryCap
+        val transferChanged = transferEdited && transferDraft != null && newTransfer != base.transfer
+        val salaryChanged = salaryEdited && plannedCap != null && newCap != base.salaryCap
+
+        // A valid edit to one field still saves when the other draft is malformed. The malformed
+        // field is skipped and keeps its existing applied value.
+        if (!transferChanged && !salaryChanged) {
+            val problems = listOfNotNull(transferProblem, salaryProblem)
+            if (problems.isNotEmpty()) return fail(cs, problems.joinToString(" "))
+            return null
         }
-        val cap = when {
-            cs.salaryCurrentDraft.isBlank() && cs.salaryNewDraft.isBlank() -> start.salaryCap
-            cs.salaryCurrentDraft.isBlank() || cs.salaryNewDraft.isBlank() -> {
-                return fail(cs, "Enter both salary values: what the game shows now and the new value.")
-            }
-            else -> plannedCapOf(cs) ?: run {
-                return fail(
-                    cs,
-                    "Enter the salary the game shows now (0 to " +
-                        "${currency.displayOrNull(start.salaryCap) ?: "—"}) and a new salary " +
-                        "budget up to $displayedMax ($currencyLabel), in steps of $displayedStep."
-                )
-            }
+
+        val payload = source.copyOf()
+        if (transferChanged && !fmt.writeTransfer(payload, newTransfer)) {
+            return fail(cs, "The budget block was not recognised, so nothing was written.")
         }
-        val now = cs.appliedValues ?: start
-        if (quantise(transfer) == now.transfer && quantise(cap) == now.salaryCap) return null
-        val payload = cs.pkg.bytes.copyOf()
-        if (!fmt.write(payload, transfer, cap)) {
+        if (salaryChanged && !fmt.writeSalary(payload, newCap)) {
             return fail(cs, "The budget block was not recognised, so nothing was written.")
         }
         val check = fmt.read(payload)
-        if (check == null || check.transfer != quantise(transfer) || check.salaryCap != quantise(cap)) {
+        if (check == null || check.transfer != newTransfer || check.salaryCap != newCap) {
             return fail(cs, "The edited values did not read back. Nothing was changed.")
         }
-        val stray = strayBytes(payload, cs.pkg.bytes, allowedBudgetRanges(fmt))
+        val stray = strayBytes(payload, source, allowedBudgetRanges(fmt))
         if (stray > 0) {
             return fail(cs, "$stray byte(s) outside the budget fields changed. Nothing was changed.")
         }
-        return Edit(payload, check, null)
+        val skipped = buildList {
+            if (transferProblem != null && salaryChanged) add("Transfer Budget")
+            if (salaryProblem != null && transferChanged) add("Salary Budget")
+        }
+        return Edit(payload, check, null, skipped)
     }
 
     /** The focus-points edit asked for by one career's draft, or null when nothing changes. */
@@ -942,7 +989,8 @@ class BudgetState(
             val cs: CareerState,
             val payload: ByteArray,
             val values: MlBudget.Values?,
-            val focus: Int?
+            val focus: Int?,
+            val skipped: List<String>
         )
 
         val planned = ArrayList<Planned>()
@@ -951,7 +999,7 @@ class BudgetState(
         for (cs in selected) {
             val edit = if (cs.isMasterLeague) buildBudgetEdit(cs) else buildFocusEdit(cs)
             if (cs.error != null) return
-            if (edit != null) planned.add(Planned(cs, edit.payload, edit.ml, edit.focus))
+            if (edit != null) planned.add(Planned(cs, edit.payload, edit.ml, edit.focus, edit.skipped))
         }
         if (planned.isEmpty()) {
             lastError = "Enter a different value in at least one selected career before you save."
@@ -967,7 +1015,7 @@ class BudgetState(
         val ticket = coordinator.ticket("save")
         busy = "Saving changes"
         val plannedById = HashMap<String, Edit>()
-        for (p in planned) plannedById[p.cs.id] = Edit(p.payload, p.values, p.focus)
+        for (p in planned) plannedById[p.cs.id] = Edit(p.payload, p.values, p.focus, p.skipped)
         val records = sessionCareers(careers, plannedById)
         val working = HashMap<String, ByteArray>()
         for (cs in careers) {
@@ -981,9 +1029,15 @@ class BudgetState(
                     fun publish() {
                         for (p in planned) {
                             p.cs.publishApplied(p.payload, p.values, p.focus)
+                            // Put the drafts back to the values just applied. A repeated Save
+                            // Changes then sees no draft and cannot apply the same edit twice.
+                            syncDraftsToApplied(p.cs)
                         }
+                        val skipped = planned.flatMap { it.skipped }.distinct()
                         banner = "Changes applied in memory for ${planned.size} career(s) · " +
-                            "press EXPORT SAVE"
+                            "press EXPORT SAVE" +
+                            if (skipped.isEmpty()) "" else
+                                " (${skipped.joinToString(" and ")} draft was invalid and was not applied)"
                     }
 
                     val record = SessionStore.Session(
@@ -1006,13 +1060,16 @@ class BudgetState(
                             targetStore.commitBatch(generation, record, working)
                         }
                         publish()
+                        val skipped = planned.flatMap { it.skipped }.distinct()
+                        val skippedNote = if (skipped.isEmpty()) "" else
+                            " (${skipped.joinToString(" and ")} draft was invalid and was not applied)"
                         banner = when (outcome) {
                             is SessionStore.Outcome.Committed ->
                                 "Changes applied in memory for ${planned.size} career(s) · " +
-                                    "press EXPORT SAVE"
+                                    "press EXPORT SAVE$skippedNote"
                             is SessionStore.Outcome.Unconfirmed ->
                                 "Changes saved, but the storage did not confirm the commit. " +
-                                    "It will be checked at the next start."
+                                    "It will be checked at the next start$skippedNote"
                         }
                     }
                 }
@@ -1736,7 +1793,7 @@ class BudgetState(
 
     fun wageBill(): Long? {
         val cs = activeMl ?: return null
-        val values = cs.originalValues ?: return null
+        val values = cs.appliedValues ?: cs.originalValues ?: return null
         val shownNow = parse(cs.salaryCurrentDraft) ?: return null
         val shownUnits = currency.units(shownNow) ?: return null
         val wages = budgetFor(cs).wages(values.salaryCap, shownUnits) ?: return null

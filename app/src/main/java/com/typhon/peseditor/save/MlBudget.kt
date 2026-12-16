@@ -154,6 +154,23 @@ class BudgetFormat(
         return true
     }
 
+    /** Writes only the transfer word, leaving the salary cap word byte-identical. */
+    fun writeTransfer(data: ByteArray, transfer: Long): Boolean {
+        if (!trusted(data)) return false
+        if (transfer !in 0..max || transfer % unit != 0L) return false
+        MlBudget.put32(data, transferOffset, transfer / unit)
+        return true
+    }
+
+    /** Writes only the salary cap word, leaving the transfer word byte-identical. */
+    fun writeSalary(data: ByteArray, salaryCap: Long): Boolean {
+        if (!trusted(data)) return false
+        val salary = salaryOffset ?: return salaryCap == 0L
+        if (salaryCap !in 0..max || salaryCap % unit != 0L) return false
+        MlBudget.put32(data, salary, salaryCap / unit)
+        return true
+    }
+
     /**
      * The cap to write so the finance screen shows [newShown], given that it shows
      * [currentShown] now. Null when this game has no verified cap word, or the inputs are

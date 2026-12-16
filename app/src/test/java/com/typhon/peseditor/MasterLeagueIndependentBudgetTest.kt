@@ -1,0 +1,803 @@
+package com.typhon.peseditor
+
+import com.typhon.peseditor.export.ExportArchiveBuilder
+import com.typhon.peseditor.save.Currency
+import com.typhon.peseditor.save.ImportOutcome
+import com.typhon.peseditor.save.MlBudget
+import com.typhon.peseditor.save.NativeFormat
+import com.typhon.peseditor.save.NativeSaveType
+import com.typhon.peseditor.save.PesGame
+import com.typhon.peseditor.save.SaveImporter
+import com.typhon.peseditor.save.SessionStore
+import com.typhon.peseditor.save.SnapshotStore
+import com.typhon.peseditor.ui.BudgetState
+import com.typhon.peseditor.ui.CareerState
+import com.typhon.peseditor.ui.MemoryCurrencyStorage
+import com.typhon.peseditor.ui.ThemeStorage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * Independent Transfer Budget and Salary Budget editing for PES 2017 and PES 2018 Master League.
+ *
+ * PES 2017 cases use the real supplied Master League archive (`pes17/ml-s1.zip`). PES 2018 has
+ * no supplied public Master League archive, so its archive is derived from the supplied real
+ * PES 2018 package (`bal/focus-0.zip`) by changing only the save-type word and the two budget
+ * words to the values measured on real PES 2018 Master League saves. Every edit still goes
+ * through the real importer, BudgetState, session store and export/rebuild path.
+ */
+class MasterLeagueIndependentBudgetTest {
+
+    private class MemoryThemes : ThemeStorage {
+        private val values = HashMap<String, String>()
+        override fun read(key: String): String? = values[key]
+        override fun write(key: String, value: String) {
+            values[key] = value
+        }
+    }
+
+    private val roots = ArrayList<File>()
+
+    @After
+    fun cleanup() {
+        roots.forEach { root -> runCatching { root.deleteRecursively() } }
+    }
+
+    // ------------------------------------------------------------------ fixtures
+
+    private fun resource(path: String): ByteArray =
+        javaClass.getResourceAsStream(path)?.readBytes()
+            ?: throw AssertionError("test resource $path is missing")
+
+    private fun entriesOf(bytes: ByteArray): List<Pair<String, ByteArray>> {
+        val out = ArrayList<Pair<String, ByteArray>>()
+        ZipInputStream(bytes.inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val data = if (entry.isDirectory) ByteArray(0) else zip.readBytes()
+                out.add(entry.name to data)
+                zip.closeEntry()
+            }
+        }
+        return out
+    }
+
+    private fun buildZip(entries: List<Pair<String, ByteArray>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            for ((name, data) in entries) {
+                zip.putNextEntry(ZipEntry(name))
+                if (!name.endsWith("/")) zip.write(data)
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun duplicate(
+        entries: List<Pair<String, ByteArray>>,
+        fromPrefix: String,
+        toPrefix: String
+    ): List<Pair<String, ByteArray>> {
+        val out = ArrayList<Pair<String, ByteArray>>()
+        out.addAll(entries)
+        val baseFrom = fromPrefix.trimEnd('/')
+        val baseTo = toPrefix.trimEnd('/')
+        for ((name, data) in entries) {
+            when {
+                name.startsWith(fromPrefix) ->
+                    out.add(toPrefix + name.removePrefix(fromPrefix) to data.copyOf())
+                name == "$baseFrom.title" -> out.add("$baseTo.title" to data.copyOf())
+            }
+        }
+        return out
+    }
+
+    private fun putLe32(target: ByteArray, offset: Int, value: Int) {
+        for (i in 0 until 4) target[offset + i] = ((value ushr (8 * i)) and 0xFF).toByte()
+    }
+
+    private fun titleBytes(text: String): ByteArray {
+        val encoded = text.toByteArray(Charsets.UTF_16BE)
+        return ByteArray(256).also { System.arraycopy(encoded, 0, it, 0, minOf(encoded.size, it.size)) }
+    }
+
+    /** The genuine supplied PES 2017 Master League archive. */
+    private fun pes2017Archive(): ByteArray = resource("/pes17/ml-s1.zip")
+
+    /** PES 2017 archive with two independent Master League slots. */
+    private fun pes2017MultiArchive(): ByteArray {
+        var entries = entriesOf(resource("/pes17/ml-s1.zip"))
+        entries = duplicate(entries, "saves/ML00000000/", "saves/ML00000001/")
+        return buildZip(entries)
+    }
+
+    /**
+     * Derived PES 2018 Master League archive. Header, teams, staff, ZIP layout and metadata are
+     * the supplied PES 2018 package; the save type and the two verified money words are set to
+     * the values measured on the private real PES 2018 Master League saves.
+     */
+    private fun pes2018Archive(): ByteArray {
+        val dataPath = "content/00000001/BL00000000/data.bin"
+        val titlePath = "content/00000001/BL00000000.title"
+        return buildZip(entriesOf(resource("/bal/focus-0.zip")).map { (name, data) ->
+            when (name) {
+                dataPath -> {
+                    val payload = data.copyOf()
+                    putLe32(payload, NativeFormat.TYPE_OFFSET, NativeSaveType.MASTER_LEAGUE.code)
+                    MlBudget.put32(payload, MlBudget.TRANSFER_OFFSET, 676_002L)
+                    MlBudget.put32(payload, MlBudget.SALARY_OFFSET, 1_458_838L)
+                    name to payload
+                }
+                titlePath -> name to titleBytes("Master League 01")
+                else -> name to data
+            }
+        })
+    }
+
+    private fun archiveFor(game: PesGame): ByteArray =
+        if (game == PesGame.PES2017) pes2017Archive() else pes2018Archive()
+
+    // ------------------------------------------------------------------ state helpers
+
+    private fun tempRoot(): File =
+        kotlin.io.path.createTempDirectory("typhon-ml-independent").toFile().also { roots.add(it) }
+
+    private fun await(what: String, timeoutMs: Long = 15000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertTrue("timed out waiting for: $what", condition())
+    }
+
+    private fun openState(
+        game: PesGame,
+        archive: ByteArray,
+        root: File = tempRoot(),
+        sync: FakeFileSync? = null
+    ): BudgetState {
+        val state = BudgetState(
+            store = null,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            themeStorage = MemoryThemes(),
+            currencyStorage = MemoryCurrencyStorage(),
+            snapshots = SnapshotStore(root),
+            sessions = if (sync == null) SessionStore(root) else SessionStore(root, sync),
+            exporter = null,
+            availableBytes = { Long.MAX_VALUE }
+        )
+        state.switchGame(game)
+        val file = File(root, "source.zip")
+        file.writeBytes(archive)
+        state.openFile(file)
+        await("open") { state.isLoaded || state.lastError != null }
+        await("open idle") { state.busy == null }
+        assertNull("open failed: ${state.lastError}", state.lastError)
+        assertTrue(state.isLoaded)
+        return state
+    }
+
+    private fun save(state: BudgetState) {
+        state.saveChanges()
+        await("save idle") {
+            state.busy == null &&
+                (state.lastError != null || state.modified || state.banner?.contains("Changes applied") == true)
+        }
+    }
+
+    private fun ml(state: BudgetState): CareerState = state.careers.first { it.isMasterLeague }
+
+    private fun base(cs: CareerState): MlBudget.Values = cs.appliedValues ?: cs.originalValues!!
+
+    private fun enterSalary(state: BudgetState, cs: CareerState, wages: Long, delta: Long) {
+        val values = base(cs)
+        val currentUnits = values.salaryCap - wages
+        val wantedUnits = currentUnits + delta
+        state.setActiveCareer(cs.id)
+        state.salaryCurrentDraft = state.shown(currentUnits).toString()
+        state.salaryNewDraft = state.shown(wantedUnits).toString()
+    }
+
+    private fun changedOffsets(a: ByteArray, b: ByteArray): List<Int> {
+        assertEquals(a.size, b.size)
+        return a.indices.filter { a[it] != b[it] }
+    }
+
+    private fun expectedBudgetRanges(cs: CareerState): List<IntRange> {
+        val format = MlBudget.forGame(cs.game)
+        return buildList {
+            add(format.transferOffset until format.transferOffset + 4)
+            format.salaryOffset?.let { add(it until it + 4) }
+        }
+    }
+
+    private fun verifyExport(state: BudgetState, cs: CareerState) {
+        val expected = cs.appliedValues!!
+        state.clearError()
+        state.exportToDownloads()
+        await("export built") {
+            state.busy == null && (state.pendingExport != null || state.lastError != null)
+        }
+        assertNull("export failed: ${state.lastError}", state.lastError)
+        val pending = state.pendingExport
+        assertNotNull("export did not produce a pending ZIP", pending)
+        assertNull(
+            "ZIP verification failed",
+            ExportArchiveBuilder.verify(pending!!.file.bytes, pending.expected)
+        )
+        val outcome = SaveImporter.import(pending.file.bytes, "export.zip")
+        assertTrue("export must re-import as native", outcome is ImportOutcome.Native)
+        val again = (outcome as ImportOutcome.Native).backup
+        val pkg = again.packageFor(cs.pkg.dataPath)
+        assertNotNull("the export lost ${cs.pkg.dataPath}", pkg)
+        assertEquals(cs.game, pkg!!.save.header.pesGame)
+        assertEquals(NativeSaveType.MASTER_LEAGUE, pkg.saveType)
+        assertEquals(
+            "exported budget values",
+            expected,
+            MlBudget.forGame(cs.game).read(pkg.bytes)
+        )
+        val outside = changedOffsets(cs.pkg.bytes, pkg.bytes)
+            .filter { offset -> expectedBudgetRanges(cs).none { offset in it } }
+        assertTrue("bytes outside the budget fields changed: $outside", outside.isEmpty())
+    }
+
+    // The state does not expose its root; tests that need the snapshot store check it directly.
+    private fun rootOf(): File =
+        roots.lastOrNull() ?: throw AssertionError("no test root")
+
+    // ------------------------------------------------------------------ per-game tests
+
+    private fun transferOnly(game: PesGame) {
+        val archive = archiveFor(game)
+        val state = openState(game, archive)
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val payload = cs.pkg.bytes.copyOf()
+        val newUnits = start.transfer + 5_000_000L
+        val newShown = state.shown(newUnits)
+        state.setActiveCareer(cs.id)
+        state.transferDraft = newShown.toString()
+
+        assertEquals("original must not change", start, state.original)
+        assertNull(state.applied)
+        assertEquals(newUnits, state.draftTransfer())
+
+        save(state)
+        assertNull("$game transfer-only save failed: ${state.lastError}", state.lastError)
+        assertTrue(cs.applied)
+        assertEquals(MlBudget.Values(newUnits, start.salaryCap), cs.appliedValues)
+        assertEquals(newShown.toString(), cs.transferDraft)
+        assertEquals(state.shown(newUnits).toString(), cs.transferDraft)
+        assertTrue(cs.salaryCurrentDraft.isBlank())
+        assertTrue(cs.salaryNewDraft.isBlank())
+
+        val after = MlBudget.forGame(game).read(cs.working!!)!!
+        assertEquals(newUnits, after.transfer)
+        assertEquals("salary cap moved with a transfer-only edit", start.salaryCap, after.salaryCap)
+        val changed = changedOffsets(payload, cs.working!!)
+        val format = MlBudget.forGame(game)
+        assertTrue("changed $changed", changed.all { it in format.transferOffset until format.transferOffset + 4 })
+
+        // A repeated Save Changes must not apply a second change.
+        val appliedBits = cs.working!!.copyOf()
+        state.clearError()
+        save(state)
+        assertTrue(state.lastError!!.contains("Enter a different value"))
+        assertTrue("a repeated save changed the payload", appliedBits.contentEquals(cs.working!!))
+
+        verifyExport(state, cs)
+        assertTrue("the imported payload changed", payload.contentEquals(cs.pkg.bytes))
+        val loaded = SessionStore(rootOf()).load() as SessionStore.Load.Ok
+        val record = loaded.session.careers.first { it.slotId == cs.id }
+        assertTrue(record.applied)
+        assertEquals(newUnits, record.transfer)
+        assertEquals(start.salaryCap, record.salaryCap)
+    }
+
+    private fun salaryOnly(game: PesGame) {
+        val archive = archiveFor(game)
+        val state = openState(game, archive)
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val payload = cs.pkg.bytes.copyOf()
+        val wages = 20_000_000L
+        val delta = 5_000_000L
+        val expectedCap = start.salaryCap + delta
+
+        assertEquals(state.shown(start.transfer).toString(), cs.transferDraft)
+        enterSalary(state, cs, wages, delta)
+        assertEquals(state.shown(expectedCap), state.draftCap())
+        assertEquals(state.shown(start.transfer).toString(), cs.transferDraft)
+
+        save(state)
+        assertNull("$game salary-only save failed: ${state.lastError}", state.lastError)
+        assertTrue(cs.applied)
+        assertEquals(MlBudget.Values(start.transfer, expectedCap), cs.appliedValues)
+        assertEquals("transfer budget moved with a salary-only edit", start.transfer, cs.appliedValues!!.transfer)
+        assertTrue(cs.salaryCurrentDraft.isBlank())
+        assertTrue(cs.salaryNewDraft.isBlank())
+        assertEquals(state.shown(start.transfer).toString(), cs.transferDraft)
+        assertEquals(Currency.EUR, state.currency)
+
+        val after = MlBudget.forGame(game).read(cs.working!!)!!
+        assertEquals(start.transfer, after.transfer)
+        assertEquals(expectedCap, after.salaryCap)
+        assertEquals(wages, MlBudget.forGame(game).wages(after.salaryCap, start.salaryCap - wages + delta))
+        val format = MlBudget.forGame(game)
+        val changed = changedOffsets(payload, cs.working!!)
+        assertTrue("changed $changed", changed.all { it in format.salaryOffset!! until format.salaryOffset!! + 4 })
+
+        verifyExport(state, cs)
+        assertTrue("the imported payload changed", payload.contentEquals(cs.pkg.bytes))
+    }
+
+    private fun bothBudgets(game: PesGame) {
+        val archive = archiveFor(game)
+        val state = openState(game, archive)
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val payload = cs.pkg.bytes.copyOf()
+        val newUnits = start.transfer + 7_000_000L
+        val wages = 15_000_000L
+        val delta = 4_000_000L
+        val expectedCap = start.salaryCap + delta
+        val format = MlBudget.forGame(game)
+
+        state.setActiveCareer(cs.id)
+        state.transferDraft = state.shown(newUnits).toString()
+        enterSalary(state, cs, wages, delta)
+        assertEquals(start, state.original)
+        assertEquals(newUnits, state.draftTransfer())
+        assertEquals(state.shown(expectedCap), state.draftCap())
+        assertNull(state.applied)
+
+        save(state)
+        assertNull("$game combined save failed: ${state.lastError}", state.lastError)
+        assertEquals(MlBudget.Values(newUnits, expectedCap), cs.appliedValues)
+        val changed = changedOffsets(payload, cs.working!!)
+        assertTrue(
+            "changed $changed",
+            changed.all {
+                it in format.transferOffset until format.transferOffset + 4 ||
+                    it in format.salaryOffset!! until format.salaryOffset!! + 4
+            }
+        )
+        // Both changed fields actually differ from the imported payload.
+        assertTrue(changed.any { it in format.transferOffset until format.transferOffset + 4 })
+        assertTrue(changed.any { it in format.salaryOffset!! until format.salaryOffset!! + 4 })
+        assertEquals(start, state.original)
+
+        verifyExport(state, cs)
+        assertTrue("the imported payload changed", payload.contentEquals(cs.pkg.bytes))
+    }
+
+    @Test
+    fun `pes 2017 transfer budget saves independently`() = transferOnly(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 transfer budget saves independently`() = transferOnly(PesGame.PES2018)
+
+    @Test
+    fun `pes 2017 salary budget saves independently`() = salaryOnly(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 salary budget saves independently`() = salaryOnly(PesGame.PES2018)
+
+    @Test
+    fun `pes 2017 both budgets save together`() = bothBudgets(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 both budgets save together`() = bothBudgets(PesGame.PES2018)
+
+    // ------------------------------------------------------------------ validation messages
+
+    private fun invalidTransfer(game: PesGame) {
+        val state = openState(game, archiveFor(game))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        state.setActiveCareer(cs.id)
+        state.transferDraft = (state.displayedStep + 1).toString()
+        save(state)
+        val error = state.lastError
+        assertNotNull(error)
+        assertTrue(
+            "must name Transfer Budget and the career: $error",
+            error!!.contains("Transfer Budget is invalid for ${cs.displayName} (${cs.slot})")
+        )
+        assertTrue("must give the accepted step: $error", error.contains("multiple of ${state.displayedStep}"))
+        assertTrue("must not blame Salary Budget: $error", error.contains("Salary Budget").not())
+        assertFalse(cs.applied)
+        assertNull(cs.working)
+        assertEquals(start, cs.originalValues)
+    }
+
+    private fun invalidSalary(game: PesGame) {
+        val state = openState(game, archiveFor(game))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val format = MlBudget.forGame(game)
+        state.setActiveCareer(cs.id)
+        state.salaryCurrentDraft = state.shown(start.salaryCap - 20_000_000L).toString()
+        state.salaryNewDraft = (state.displayedStep + 1).toString()
+        save(state)
+        val error = state.lastError
+        assertNotNull(error)
+        assertTrue(
+            "must name Salary Budget and the career: $error",
+            error!!.contains("Salary Budget is invalid for ${cs.displayName} (${cs.slot})")
+        )
+        assertTrue("must give the accepted step: $error", error.contains("steps of ${state.displayedStep}"))
+        assertTrue("must not blame Transfer Budget: $error", error.contains("Transfer Budget").not())
+        assertFalse(cs.applied)
+        assertNull(cs.working)
+        assertEquals(start, format.read(cs.pkg.bytes))
+    }
+
+    @Test
+    fun `pes 2017 invalid transfer budget names only the transfer field`() =
+        invalidTransfer(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 invalid transfer budget names only the transfer field`() =
+        invalidTransfer(PesGame.PES2018)
+
+    @Test
+    fun `pes 2017 invalid salary budget names only the salary field`() =
+        invalidSalary(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 invalid salary budget names only the salary field`() =
+        invalidSalary(PesGame.PES2018)
+
+    @Test
+    fun `pes 2017 gbp screenshot values fail on both edited fields without applying`() {
+        val state = openState(PesGame.PES2017, pes2017Archive())
+        val cs = ml(state)
+        state.selectCurrency(Currency.GBP)
+        val start = cs.originalValues!!
+        state.setActiveCareer(cs.id)
+        // The screenshot's two edited values: neither 20,000,000 is a multiple of 70.
+        state.transferDraft = "20000000"
+        state.salaryCurrentDraft = state.shown(start.salaryCap - 20_000_000L).toString()
+        state.salaryNewDraft = "20000000"
+        save(state)
+        val error = state.lastError!!
+        assertTrue(error, error.contains("Transfer Budget is invalid for ${cs.displayName} (${cs.slot})"))
+        assertTrue(error, error.contains("Salary Budget is invalid for ${cs.displayName} (${cs.slot})"))
+        assertTrue(error, error.contains("multiple of 70"))
+        assertTrue(error, error.contains("up to ${state.displayedMax}"))
+        assertFalse(cs.applied)
+        assertNull(cs.working)
+        assertEquals(start, MlBudget.PES2017.read(cs.pkg.bytes))
+    }
+
+    // ------------------------------------------------------------------ independence
+
+    private fun validSalaryIgnoresBadTransferDraft(game: PesGame) {
+        val state = openState(game, archiveFor(game))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val expectedCap = start.salaryCap + 5_000_000L
+        state.selectCurrency(Currency.GBP)
+        state.setActiveCareer(cs.id)
+        // A malformed Transfer draft must not block a valid Salary edit.
+        state.transferDraft = "20000000"
+        enterSalary(state, cs, 20_000_000L, 5_000_000L)
+        save(state)
+        assertNull("salary-only save must ignore the bad transfer draft: ${state.lastError}", state.lastError)
+        assertEquals(MlBudget.Values(start.transfer, expectedCap), cs.appliedValues)
+        assertTrue(cs.working!!.let { MlBudget.forGame(game).read(it)!!.transfer } == start.transfer)
+        assertTrue(state.banner!!.contains("Transfer Budget draft was invalid and was not applied"))
+        // The skipped draft is reset to the still-applied transfer value.
+        assertEquals(state.shown(start.transfer).toString(), cs.transferDraft)
+    }
+
+    private fun validTransferIgnoresBadSalaryDraft(game: PesGame) {
+        val state = openState(game, archiveFor(game))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val newUnits = start.transfer + 5_000_000L
+        state.setActiveCareer(cs.id)
+        state.transferDraft = state.shown(newUnits).toString()
+        state.salaryCurrentDraft = "abc"
+        state.salaryNewDraft = ""
+        save(state)
+        assertNull("transfer-only save must ignore the bad salary draft: ${state.lastError}", state.lastError)
+        assertEquals(MlBudget.Values(newUnits, start.salaryCap), cs.appliedValues)
+        assertEquals(newUnits, MlBudget.forGame(game).read(cs.working!!)!!.transfer)
+        assertTrue(state.banner!!.contains("Salary Budget draft was invalid and was not applied"))
+        assertTrue(cs.salaryCurrentDraft.isBlank())
+        assertTrue(cs.salaryNewDraft.isBlank())
+    }
+
+    @Test
+    fun `pes 2017 valid salary saves when transfer draft is malformed`() =
+        validSalaryIgnoresBadTransferDraft(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 valid salary saves when transfer draft is malformed`() =
+        validSalaryIgnoresBadTransferDraft(PesGame.PES2018)
+
+    @Test
+    fun `pes 2017 valid transfer saves when salary draft is malformed`() =
+        validTransferIgnoresBadSalaryDraft(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 valid transfer saves when salary draft is malformed`() =
+        validTransferIgnoresBadSalaryDraft(PesGame.PES2018)
+
+    // ------------------------------------------------------------------ malformed inputs
+
+    @Test
+    fun `pes 2017 malformed empty negative and overflowing inputs are refused`() =
+        malformedInputs(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 malformed empty negative and overflowing inputs are refused`() =
+        malformedInputs(PesGame.PES2018)
+
+    private fun malformedInputs(game: PesGame) {
+        val state = openState(game, archiveFor(game))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val canonical = state.shown(start.transfer).toString()
+        val validCurrent = state.shown(start.salaryCap - 20_000_000L).toString()
+        val validNew = state.shown(start.salaryCap - 15_000_000L).toString()
+
+        for (bad in listOf("", "abc", "-5", "999999999999999999999999")) {
+            state.setActiveCareer(cs.id)
+            state.transferDraft = bad
+            state.salaryCurrentDraft = ""
+            state.salaryNewDraft = ""
+            state.clearError()
+            save(state)
+            assertTrue(
+                "transfer '$bad' must fail on Transfer Budget: ${state.lastError}",
+                state.lastError!!.contains("Transfer Budget is invalid for ${cs.displayName} (${cs.slot})")
+            )
+            assertFalse(cs.applied)
+        }
+
+        val badSalaryCases = listOf(
+            "" to validNew,
+            "abc" to validNew,
+            "-5" to validNew,
+            validCurrent to "",
+            validCurrent to "abc",
+            validCurrent to "-5",
+            validCurrent to "999999999999999999999999",
+            validCurrent to (state.displayedMax + state.displayedStep).toString()
+        )
+        for ((current, wanted) in badSalaryCases) {
+            state.setActiveCareer(cs.id)
+            state.transferDraft = canonical
+            state.salaryCurrentDraft = current
+            state.salaryNewDraft = wanted
+            state.clearError()
+            save(state)
+            assertTrue(
+                "salary '$current' -> '$wanted' must fail on Salary Budget: ${state.lastError}",
+                state.lastError!!.contains("Salary Budget is invalid for ${cs.displayName} (${cs.slot})")
+            )
+            assertFalse(cs.applied)
+        }
+
+        // Both salary boxes empty: no salary draft, no edit, nothing applied.
+        state.transferDraft = canonical
+        state.salaryCurrentDraft = ""
+        state.salaryNewDraft = ""
+        state.clearError()
+        save(state)
+        assertTrue(state.lastError!!.contains("Enter a different value"))
+        assertFalse(cs.applied)
+        assertEquals(start, MlBudget.forGame(game).read(cs.pkg.bytes))
+    }
+
+    // ------------------------------------------------------------------ currency, undo, revert
+
+    private fun gbpRules(game: PesGame) {
+        val state = openState(game, archiveFor(game))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        state.selectCurrency(Currency.GBP)
+        assertEquals(Currency.GBP, state.currency)
+        val shownStart = state.shown(start.transfer)
+        assertEquals(0L, shownStart % 70L)
+        assertEquals(70L, state.displayedStep)
+
+        // Exact GBP conversion writes a whole word and no rounding is allowed.
+        val wantedUnits = start.transfer + 5_000_000L
+        val wantedShown = state.shown(wantedUnits)
+        assertEquals(0L, wantedShown % 70L)
+        state.setActiveCareer(cs.id)
+        state.transferDraft = wantedShown.toString()
+        save(state)
+        assertNull("$game GBP transfer save failed: ${state.lastError}", state.lastError)
+        assertEquals(wantedUnits, cs.appliedValues!!.transfer)
+        assertEquals(wantedUnits, Currency.GBP.units(wantedShown))
+        assertEquals(wantedShown, Currency.GBP.display(cs.appliedValues!!.transfer))
+
+        // GBP salary-only edit keeps the applied GBP transfer exactly.
+        val expectedCap = start.salaryCap + 5_000_000L
+        state.setActiveCareer(cs.id)
+        state.salaryCurrentDraft = state.shown(start.salaryCap - 20_000_000L).toString()
+        state.salaryNewDraft = state.shown(expectedCap - 20_000_000L).toString()
+        assertEquals(state.shown(wantedUnits).toString(), cs.transferDraft)
+        save(state)
+        assertNull("$game GBP salary save failed: ${state.lastError}", state.lastError)
+        assertEquals(MlBudget.Values(wantedUnits, expectedCap), cs.appliedValues)
+        assertEquals(wantedUnits, MlBudget.forGame(game).read(cs.working!!)!!.transfer)
+        assertEquals(expectedCap, MlBudget.forGame(game).read(cs.working!!)!!.salaryCap)
+    }
+
+    @Test
+    fun `pes 2017 gbp conversion and salary edit preserve exact applied values`() =
+        gbpRules(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 gbp conversion and salary edit preserve exact applied values`() =
+        gbpRules(PesGame.PES2018)
+
+    private fun undoAndRevert(game: PesGame) {
+        val state = openState(game, archiveFor(game))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val newTransfer = start.transfer + 5_000_000L
+        state.setActiveCareer(cs.id)
+        state.transferDraft = state.shown(newTransfer).toString()
+        save(state)
+        assertNull(state.lastError)
+        assertEquals(MlBudget.Values(newTransfer, start.salaryCap), cs.appliedValues)
+
+        // Edit both drafts, then Undo drops the drafts back to the applied values.
+        state.transferDraft = state.shown(newTransfer + 1_000_000L).toString()
+        enterSalary(state, cs, 20_000_000L, 3_000_000L)
+        assertTrue(state.careerHasDraft(cs))
+        state.undoDrafts()
+        assertFalse(state.careerHasDraft(cs))
+        assertEquals(state.shown(newTransfer).toString(), cs.transferDraft)
+        assertTrue(cs.salaryCurrentDraft.isBlank())
+        assertTrue(cs.salaryNewDraft.isBlank())
+        assertEquals(MlBudget.Values(newTransfer, start.salaryCap), cs.appliedValues)
+
+        // A second salary edit starts from the applied cap, not the imported cap.
+        enterSalary(state, cs, 20_000_000L, 5_000_000L)
+        save(state)
+        assertNull(state.lastError)
+        assertEquals(MlBudget.Values(newTransfer, start.salaryCap + 5_000_000L), cs.appliedValues)
+
+        // Edit again, then Revert restores both imported values exactly.
+        state.transferDraft = state.shown(newTransfer + 2_000_000L).toString()
+        enterSalary(state, cs, 20_000_000L, 9_000_000L)
+        state.revert()
+        await("revert idle") { state.busy == null && !state.modified }
+        assertNull(state.lastError)
+        assertFalse(cs.applied)
+        assertNull(cs.appliedValues)
+        assertNull(cs.working)
+        assertEquals(start, cs.originalValues)
+        assertEquals(state.shown(start.transfer).toString(), cs.transferDraft)
+        assertTrue(cs.salaryCurrentDraft.isBlank())
+        assertTrue(cs.salaryNewDraft.isBlank())
+        assertFalse(state.careerHasDraft(cs))
+    }
+
+    @Test
+    fun `pes 2017 undo and revert restore the correct values`() = undoAndRevert(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 undo and revert restore the correct values`() = undoAndRevert(PesGame.PES2018)
+
+    // ------------------------------------------------------------------ multi-career + failure
+
+    @Test
+    fun `pes 2017 changing one career does not affect another career`() {
+        val archive = pes2017MultiArchive()
+        val state = openState(PesGame.PES2017, archive)
+        assertEquals(2, state.careers.count { it.isMasterLeague })
+        val first = state.careers.first { it.slot == "ML00000000" }
+        val second = state.careers.first { it.slot == "ML00000001" }
+        val firstPayload = first.pkg.bytes.copyOf()
+        val secondPayload = second.pkg.bytes.copyOf()
+        val startFirst = first.originalValues!!
+        val startSecond = second.originalValues!!
+
+        // Transfer only on the first career.
+        val wantedTransfer = startFirst.transfer + 5_000_000L
+        state.setActiveCareer(first.id)
+        state.transferDraft = state.shown(wantedTransfer).toString()
+        save(state)
+        assertNull(state.lastError)
+        assertEquals(MlBudget.Values(wantedTransfer, startFirst.salaryCap), first.appliedValues)
+        assertFalse(second.applied)
+        assertNull(second.working)
+        assertEquals(state.shown(startSecond.transfer).toString(), second.transferDraft)
+        assertTrue(second.salaryCurrentDraft.isBlank())
+        assertFalse(state.careerHasDraft(second))
+        assertTrue("second career payload changed", secondPayload.contentEquals(second.pkg.bytes))
+        val firstAfterTransfer = first.working!!.copyOf()
+
+        // Salary only on the second career; the first career keeps its applied values.
+        state.setActiveCareer(second.id)
+        enterSalary(state, second, 20_000_000L, 5_000_000L)
+        save(state)
+        assertNull(state.lastError)
+        assertEquals(MlBudget.Values(wantedTransfer, startFirst.salaryCap), first.appliedValues)
+        assertTrue(first.working!!.contentEquals(firstAfterTransfer))
+        assertEquals(MlBudget.Values(startSecond.transfer, startSecond.salaryCap + 5_000_000L), second.appliedValues)
+        assertEquals(startSecond.transfer, MlBudget.PES2017.read(second.working!!)!!.transfer)
+
+        // Export and re-import both: the untouched fields remain exact.
+        state.clearError()
+        state.exportToDownloads()
+        await("multi export") { state.busy == null && (state.pendingExport != null || state.lastError != null) }
+        assertNull(state.lastError)
+        val exported = state.pendingExport!!.file.bytes
+        val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
+        assertEquals(
+            MlBudget.Values(wantedTransfer, startFirst.salaryCap),
+            MlBudget.PES2017.read(again.packageFor(first.pkg.dataPath)!!.bytes)
+        )
+        assertEquals(
+            MlBudget.Values(startSecond.transfer, startSecond.salaryCap + 5_000_000L),
+            MlBudget.PES2017.read(again.packageFor(second.pkg.dataPath)!!.bytes)
+        )
+        // The .bak and SYSTEM entries are still byte-identical to the imported archive.
+        val beforeEntries = entriesOf(archive).associate { it.first to it.second }
+        val afterEntries = entriesOf(exported).associate { it.first to it.second }
+        assertTrue(
+            beforeEntries.getValue("saves/SYSTEM00000000/data.bin")
+                .contentEquals(afterEntries.getValue("saves/SYSTEM00000000/data.bin"))
+        )
+        assertTrue(firstPayload.contentEquals(first.pkg.bytes))
+    }
+
+    @Test
+    fun `pes 2017 and pes 2018 persistence failure does not report changes applied`() {
+        for (game in PesGame.entries) {
+            val root = tempRoot()
+            val sync = FakeFileSync()
+            val state = openState(game, archiveFor(game), root, sync)
+            val cs = ml(state)
+            val start = cs.originalValues!!
+            val beforeGeneration = (SessionStore(root).load() as SessionStore.Load.Ok).generation
+            enterSalary(state, cs, 20_000_000L, 5_000_000L)
+            sync.failWrite = { it.name == "career-0.bin.tmp" || it.name.startsWith("career-0") }
+            save(state)
+            assertNotNull(state.lastError)
+            assertTrue("must say not applied: ${state.lastError}", state.lastError!!.contains("was not applied"))
+            assertFalse("no career may be shown as applied", cs.applied)
+            assertNull(cs.working)
+            assertTrue(state.banner?.contains("Changes applied") != true)
+            // Drafts stay so the user can retry.
+            assertTrue(cs.salaryNewDraft.isNotBlank())
+            val afterFailure = SessionStore(root).load() as SessionStore.Load.Ok
+            assertEquals(beforeGeneration, afterFailure.generation)
+            assertTrue(afterFailure.session.careers.none { it.applied })
+
+            sync.failWrite = null
+            state.clearError()
+            save(state)
+            assertNull(state.lastError)
+            assertTrue(cs.applied)
+            assertEquals(MlBudget.Values(start.transfer, start.salaryCap + 5_000_000L), cs.appliedValues)
+            val afterRetry = SessionStore(root).load() as SessionStore.Load.Ok
+            assertTrue(afterRetry.generation > beforeGeneration)
+            val record = afterRetry.session.careers.first { it.slotId == cs.id }
+            assertEquals(start.transfer, record.transfer)
+            assertEquals(start.salaryCap + 5_000_000L, record.salaryCap)
+        }
+    }
+}
