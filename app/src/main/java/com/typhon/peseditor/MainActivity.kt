@@ -37,6 +37,7 @@ import com.typhon.peseditor.ui.CurrencyStore
 import com.typhon.peseditor.ui.Pes13State
 import com.typhon.peseditor.ui.ThemeStore
 import com.typhon.peseditor.ui.TyphonRoot
+import com.typhon.peseditor.ui.VariantRoot
 import com.typhon.peseditor.ui.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -232,34 +233,58 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            TyphonRoot(
-                state = state,
-                pes13 = pes13,
-                appGame = appGame,
-                onSelectGame = { pick ->
-                    selectedGame = pick.name
-                    val native = pick.native
-                    // Switching to PES 2013 leaves the 2017/2018 workspace loaded and untouched.
-                    if (native != null && native != state.game) state.switchGame(native)
-                },
-                onImport = {
-                    importLauncher.launch(
-                        arrayOf(
-                            "application/octet-stream",
-                            "application/zip",
-                            "application/x-zip-compressed",
-                            "*/*"
-                        )
+            val onSelectGame: (AppGame) -> Unit = { pick ->
+                selectedGame = pick.name
+                val native = pick.native
+                // Switching to PES 2013 leaves the 2017/2018 workspace loaded and untouched.
+                if (native != null && native != state.game) state.switchGame(native)
+            }
+            val onImport: () -> Unit = {
+                importLauncher.launch(
+                    arrayOf(
+                        "application/octet-stream",
+                        "application/zip",
+                        "application/x-zip-compressed",
+                        "*/*"
                     )
-                },
-                onExport = { state.exportToDownloads() },
-                onImportFolder = { folderImport.launch(pes13.importFolderStartUri()) },
-                onExportFolder = { folderExport.launch(pes13.exportFolderStartUri()) },
-                onShareExport = shareExport,
-                onOpenExport = openExport,
-                onGithub = { openUrl(UpdateChecker.REPO_URL) },
-                onOpenUrl = openUrl
-            )
+                )
+            }
+            val onExport: () -> Unit = { state.exportToDownloads() }
+            val onImportFolder: () -> Unit = { folderImport.launch(pes13.importFolderStartUri()) }
+            val onExportFolder: () -> Unit = { folderExport.launch(pes13.exportFolderStartUri()) }
+            val onGithub: () -> Unit = { openUrl(UpdateChecker.REPO_URL) }
+            if (BuildConfig.VARIANT_ID == 1) {
+                TyphonRoot(
+                    state = state,
+                    pes13 = pes13,
+                    appGame = appGame,
+                    onSelectGame = onSelectGame,
+                    onImport = onImport,
+                    onExport = onExport,
+                    onImportFolder = onImportFolder,
+                    onExportFolder = onExportFolder,
+                    onShareExport = shareExport,
+                    onOpenExport = openExport,
+                    onGithub = onGithub,
+                    onOpenUrl = openUrl
+                )
+            } else {
+                VariantRoot(
+                    variant = BuildConfig.VARIANT_ID,
+                    state = state,
+                    pes13 = pes13,
+                    appGame = appGame,
+                    onSelectGame = onSelectGame,
+                    onImport = onImport,
+                    onExport = onExport,
+                    onImportFolder = onImportFolder,
+                    onExportFolder = onExportFolder,
+                    onShareExport = shareExport,
+                    onOpenExport = openExport,
+                    onGithub = onGithub,
+                    onOpenUrl = openUrl
+                )
+            }
         }
     }
 

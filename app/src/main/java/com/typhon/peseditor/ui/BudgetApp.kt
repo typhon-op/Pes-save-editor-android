@@ -466,7 +466,7 @@ private fun MatchdayHeader(
 
 /** The empty state before a save is loaded. */
 @Composable
-private fun KickoffCard(state: BudgetState, modifier: Modifier) {
+internal fun KickoffCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     GlassPanel(modifier, accent = pal.accent, glow = false) {
         SectionHeader(
@@ -510,7 +510,7 @@ private fun shownText(state: BudgetState, units: Long?): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TransferCard(state: BudgetState, modifier: Modifier) {
+internal fun TransferCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     val current = state.original
     GlassPanel(modifier, accent = pal.accent, glow = state.canSave) {
@@ -604,7 +604,7 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SalaryCard(state: BudgetState, modifier: Modifier) {
+internal fun SalaryCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     val current = state.original
     GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
@@ -715,7 +715,7 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
 
 /** Shown where the salary card would be when the game's salary cap is not verified. */
 @Composable
-private fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
+internal fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     GlassPanel(modifier, accent = pal.textMuted, glow = false) {
         SectionHeader(
@@ -746,7 +746,7 @@ private fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
 // ------------------------------------------------------------------ focus points
 
 @Composable
-private fun FocusCard(state: BudgetState, modifier: Modifier) {
+internal fun FocusCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
     GlassPanel(modifier, accent = pal.accentAlt, glow = state.canSave) {
         SectionHeader(
@@ -807,7 +807,7 @@ private fun FocusCard(state: BudgetState, modifier: Modifier) {
 // ------------------------------------------------------------------- stored files
 
 @Composable
-private fun StorageCard(state: BudgetState, pes13: Pes13State) {
+internal fun StorageCard(state: BudgetState, pes13: Pes13State) {
     val pal = LocalPalette.current
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
         SectionHeader(
@@ -857,7 +857,7 @@ private fun StorageCard(state: BudgetState, pes13: Pes13State) {
  * was read back from the storage the user picked, with the two actions the user needs next.
  */
 @Composable
-private fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> Unit) {
+internal fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> Unit) {
     val summary = state.lastExport ?: return
     val pal = LocalPalette.current
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.accent, glow = true) {
@@ -908,7 +908,7 @@ private fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> Un
  * proved it.
  */
 @Composable
-private fun CurrencyLine(state: BudgetState) {
+internal fun CurrencyLine(state: BudgetState) {
     val pal = LocalPalette.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -978,7 +978,7 @@ private fun sizeText(bytes: Long): String = when {
 // ---------------------------------------------------------------------- bottom dock
 
 @Composable
-private fun BottomBar(state: BudgetState) {
+internal fun BottomBar(state: BudgetState) {
     val pal = LocalPalette.current
     val status = state.banner ?: when {
         !state.isLoaded -> "Ready for kickoff — import a ${state.game.label} save to unlock club finances."

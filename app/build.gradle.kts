@@ -19,6 +19,35 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
 
+    // Ten UI variants share one save engine. UI 01 keeps the original application ID so it
+    // installs over the existing app; UI 02..UI 10 get their own suffix and install side by side.
+    flavorDimensions += "ui"
+    productFlavors {
+        val variants = listOf(
+            "ui01" to "01 Command Pitch",
+            "ui02" to "02 Parchment Almanac",
+            "ui03" to "03 Midnight Arcade",
+            "ui04" to "04 Control Room",
+            "ui05" to "05 Five Step Caddy",
+            "ui06" to "06 Green Screen Terminal",
+            "ui07" to "07 Matchday Magazine",
+            "ui08" to "08 Split Console",
+            "ui09" to "09 Retro Scoreboard",
+            "ui10" to "10 Carousel Deck"
+        )
+        variants.forEachIndexed { index, (flavorName, label) ->
+            create(flavorName) {
+                dimension = "ui"
+                versionNameSuffix = "-UI%02d".format(index + 1)
+                buildConfigField("int", "VARIANT_ID", "${index + 1}")
+                manifestPlaceholders["appLabel"] = "TYphon $label"
+                if (index > 0) {
+                    applicationIdSuffix = ".${flavorName}"
+                }
+            }
+        }
+    }
+
     signingConfigs {
         create("release") {
             // A dedicated, non-secret signing key generated for this project.
