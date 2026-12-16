@@ -39,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -149,7 +150,7 @@ fun VariantRoot(
             LocalPalette provides pal,
             LocalGameAccent provides appGame.accent
         ) {
-            Box(Modifier.fillMaxSize().background(pal.background)) {
+            Box(Modifier.fillMaxSize().background(pal.background).testTag("variant_root_$variant")) {
                 VariantBackdrop(variant, pal)
                 when (variant) {
                     2 -> AlmanacShell(state, pes13, appGame, pal, onSelectGame, onImport, onExport, onImportFolder, onExportFolder, onShareExport, onOpenExport)
@@ -238,7 +239,7 @@ private fun GameSwitch(appGame: AppGame, onSelectGame: (AppGame) -> Unit, pill: 
                 Modifier.weight(1f).border(1.dp, if (selected) pal.accent else pal.border, RoundedCornerShape(4.dp))
                     .background(if (selected) pal.accent.copy(alpha = 0.18f) else Color.Transparent)
             }
-            Box(modifier.clickable { onSelectGame(option) }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+            Box(modifier.testTag("variant_game_${option.name}").clickable { onSelectGame(option) }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
                 Text(
                     option.label,
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
@@ -367,6 +368,7 @@ private fun TabStrip(labels: List<String>, page: Int, onPage: (Int) -> Unit, acc
                     .clip(if (outlined) RoundedCornerShape(4.dp) else RoundedCornerShape(50))
                     .background(if (selected) accent else Color.Transparent)
                     .border(1.dp, if (selected) accent else pal.border, if (outlined) RoundedCornerShape(4.dp) else RoundedCornerShape(50))
+                    .testTag("variant_tab_$index")
                     .clickable { onPage(index) }
                     .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center
@@ -478,6 +480,7 @@ private fun ControlRoomShell(
                 Column(
                     Modifier.clip(RoundedCornerShape(8.dp))
                         .background(if (sel) pal.accent else Color.Transparent)
+                        .testTag("variant_tab_$i")
                         .clickable { page = i }.padding(horizontal = 6.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -533,6 +536,7 @@ private fun CaddyShell(
                 Box(
                     Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(50))
                         .background(if (i <= step) pal.accent else pal.border)
+                        .testTag("variant_tab_$i")
                         .clickable { step = i }
                 )
             }
@@ -541,16 +545,19 @@ private fun CaddyShell(
         GameSwitch(appGame, onSelectGame, pill = true)
         Spacer(Modifier.height(8.dp))
         Box(Modifier.weight(1f)) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                when {
-                    folder -> {
-                        when (step) {
+            if (folder && step != 0 && step != 3) {
+                // FolderContent has its own vertical scroll. Do not nest it in another scroll.
+                FolderContent(pes13, onImportFolder, onExportFolder)
+            } else {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    when {
+                        folder -> when (step) {
                             0 -> {
                                 ImportExportRow(true, state, pes13, pal, onImport, onExport, onImportFolder, onExportFolder)
                                 Spacer(Modifier.height(10.dp))
                                 Text("Import your KONAMI folder to start. The caddy keeps your originals untouched.", color = pal.textMuted, style = MaterialTheme.typography.bodySmall)
                             }
-                            3 -> {
+                            else -> {
                                 val rows = CareerCatalogUi.pes13Rows(pes13)
                                 rows.forEach { row ->
                                     Text("• $row", color = pal.text, style = MaterialTheme.typography.bodyMedium)
@@ -559,45 +566,44 @@ private fun CaddyShell(
                                 Spacer(Modifier.height(8.dp))
                                 ActionButton("SAVE CHANGES", { pes13.saveChanges() }, modifier = Modifier.fillMaxWidth(), accent = pal.accent, filled = true, enabled = pes13.isLoaded)
                             }
-                            else -> FolderContent(pes13, onImportFolder, onExportFolder)
                         }
-                    }
-                    step == 0 -> {
-                        ImportExportRow(false, state, pes13, pal, onImport, onExport, onImportFolder, onExportFolder)
-                        Spacer(Modifier.height(10.dp))
-                        KickoffCard(state, Modifier.fillMaxWidth())
-                    }
-                    step == 1 -> CareerManagerCard(state)
-                    step == 2 -> {
-                        val active = state.activeCareer
-                        val showMl = !state.isLoaded || active == null || active.isMasterLeague
-                        val showBal = !state.isLoaded || active == null || !active.isMasterLeague
-                        if (showMl) {
-                            TransferCard(state, Modifier.fillMaxWidth())
+                        step == 0 -> {
+                            ImportExportRow(false, state, pes13, pal, onImport, onExport, onImportFolder, onExportFolder)
                             Spacer(Modifier.height(10.dp))
-                            if (state.layout.showSalary) SalaryCard(state, Modifier.fillMaxWidth()) else SalaryNoticeCard(state, Modifier.fillMaxWidth())
-                            Spacer(Modifier.height(10.dp))
+                            KickoffCard(state, Modifier.fillMaxWidth())
                         }
-                        if (showBal) FocusCard(state, Modifier.fillMaxWidth())
-                    }
-                    step == 3 -> {
-                        Text("REVIEW BEFORE SAVING", style = MaterialTheme.typography.labelLarge, color = pal.accentAlt)
-                        Spacer(Modifier.height(6.dp))
-                        val reviews = state.reviewChanges()
-                        if (reviews.isEmpty()) Text("No pending drafts. Edit a value on step 3 first.", color = pal.textMuted, style = MaterialTheme.typography.bodySmall)
-                        reviews.forEach { r ->
-                            Column(Modifier.padding(vertical = 4.dp)) {
-                                Text("${r.displayName} (${r.slot}) · ${r.modeLabel}", color = pal.text, style = MaterialTheme.typography.titleMedium)
-                                Text(r.summary, color = if (r.valid) pal.accentAlt else pal.accent, style = MaterialTheme.typography.bodySmall)
+                        step == 1 -> CareerManagerCard(state)
+                        step == 2 -> {
+                            val active = state.activeCareer
+                            val showMl = !state.isLoaded || active == null || active.isMasterLeague
+                            val showBal = !state.isLoaded || active == null || !active.isMasterLeague
+                            if (showMl) {
+                                TransferCard(state, Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(10.dp))
+                                if (state.layout.showSalary) SalaryCard(state, Modifier.fillMaxWidth()) else SalaryNoticeCard(state, Modifier.fillMaxWidth())
+                                Spacer(Modifier.height(10.dp))
                             }
+                            if (showBal) FocusCard(state, Modifier.fillMaxWidth())
                         }
-                        Spacer(Modifier.height(8.dp))
-                        ActionButton("SAVE CHANGES", { state.saveChanges() }, modifier = Modifier.fillMaxWidth(), accent = pal.accent, filled = true, enabled = state.canSave)
-                    }
-                    else -> {
-                        ExportCard(state, onShareExport, onOpenExport)
-                        Spacer(Modifier.height(10.dp))
-                        StorageCard(state, pes13)
+                        step == 3 -> {
+                            Text("REVIEW BEFORE SAVING", style = MaterialTheme.typography.labelLarge, color = pal.accentAlt)
+                            Spacer(Modifier.height(6.dp))
+                            val reviews = state.reviewChanges()
+                            if (reviews.isEmpty()) Text("No pending drafts. Edit a value on step 3 first.", color = pal.textMuted, style = MaterialTheme.typography.bodySmall)
+                            reviews.forEach { r ->
+                                Column(Modifier.padding(vertical = 4.dp)) {
+                                    Text("${r.displayName} (${r.slot}) · ${r.modeLabel}", color = pal.text, style = MaterialTheme.typography.titleMedium)
+                                    Text(r.summary, color = if (r.valid) pal.accentAlt else pal.accent, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            ActionButton("SAVE CHANGES", { state.saveChanges() }, modifier = Modifier.fillMaxWidth(), accent = pal.accent, filled = true, enabled = state.canSave)
+                        }
+                        else -> {
+                            ExportCard(state, onShareExport, onOpenExport)
+                            Spacer(Modifier.height(10.dp))
+                            StorageCard(state, pes13)
+                        }
                     }
                 }
             }
@@ -637,7 +643,7 @@ private fun TerminalShell(
                 val sel = option == appGame
                 Text(
                     "[${option.label}]",
-                    modifier = Modifier.clickable { onSelectGame(option) }.padding(vertical = 4.dp),
+                    modifier = Modifier.testTag("variant_game_${option.name}").clickable { onSelectGame(option) }.padding(vertical = 4.dp),
                     style = MaterialTheme.typography.labelLarge.copy(fontFamily = mono),
                     color = if (sel) pal.accentAlt else pal.textMuted
                 )
@@ -656,7 +662,7 @@ private fun TerminalShell(
             listOf("01_CAREER", "02_FINANCE", "03_OUTPUT").forEachIndexed { i, label ->
                 Text(
                     if (i == page) "> $label" else "  $label",
-                    modifier = Modifier.clickable { page = i }.padding(vertical = 4.dp),
+                    modifier = Modifier.testTag("variant_tab_$i").clickable { page = i }.padding(vertical = 4.dp),
                     style = MaterialTheme.typography.labelLarge.copy(fontFamily = mono, fontSize = 10.sp),
                     color = if (i == page) pal.accent else pal.textMuted
                 )
@@ -894,11 +900,11 @@ private fun DeckShell(
             }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Text("◀ PREV", modifier = Modifier.clickable { if (page > 0) page -= 1 }.padding(10.dp), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (page > 0) pal.accent else pal.textFaint)
+            Text("◀ PREV", modifier = Modifier.testTag("variant_prev").clickable { if (page > 0) page -= 1 }.padding(10.dp), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (page > 0) pal.accent else pal.textFaint)
             repeat(labels.size) { i ->
                 Box(Modifier.padding(horizontal = 3.dp).size(if (i == page) 10.dp else 7.dp).clip(CircleShape).background(if (i == page) pal.accent else pal.border))
             }
-            Text("NEXT ▶", modifier = Modifier.clickable { if (page < last) page += 1 }.padding(10.dp), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (page < last) pal.accent else pal.textFaint)
+            Text("NEXT ▶", modifier = Modifier.testTag("variant_next").clickable { if (page < last) page += 1 }.padding(10.dp), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (page < last) pal.accent else pal.textFaint)
         }
         Footer(state, pes13, appGame)
     }

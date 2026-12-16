@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -90,7 +91,7 @@ fun TyphonRoot(
             LocalPalette provides pal,
             LocalGameAccent provides appGame.accent
         ) {
-        Box(Modifier.fillMaxSize().background(pal.background)) {
+        Box(Modifier.fillMaxSize().background(pal.background).testTag("variant_root_1")) {
             StadiumBackdrop()
             FloodlightGlow()
             BoxWithConstraints(
