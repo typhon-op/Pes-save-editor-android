@@ -54,8 +54,20 @@ class SafFolder(
                 walk(child.id, path, depth + 1, out)
             } else {
                 val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, child.id)
+                val size = documentSize(uri)
+                if (size != null && size > Pes13FolderIo.MAX_FILE_BYTES) {
+                    throw Pes13Exception(
+                        "${child.name} is larger than 64 MB, which no PES 2013 save is."
+                    )
+                }
                 val bytes = try {
-                    resolver.openInputStream(uri)?.use { it.readBytes() }
+                    resolver.openInputStream(uri)?.use { stream ->
+                        Pes13FolderIo.readBounded(stream, child.name, size)
+                    }
+                } catch (e: java.util.concurrent.CancellationException) {
+                    throw e
+                } catch (e: Pes13Exception) {
+                    throw e
                 } catch (e: SecurityException) {
                     throw Pes13Exception(
                         "Access to the selected folder was revoked before ${child.name} could be read. " +
@@ -67,6 +79,18 @@ class SafFolder(
                 out.add(Pes13TreeFile(path, bytes))
             }
         }
+    }
+
+    private fun documentSize(uri: Uri): Long? {
+        val cursor = try {
+            resolver.query(uri, arrayOf(Document.COLUMN_SIZE), null, null, null)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        cursor.use {
+            if (it.moveToFirst() && !it.isNull(0)) return it.getLong(0)
+        }
+        return null
     }
 
     private class Child(val id: String, val name: String, val isDir: Boolean)

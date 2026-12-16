@@ -764,6 +764,114 @@ class MasterLeagueIndependentBudgetTest {
         assertTrue(firstPayload.contentEquals(first.pkg.bytes))
     }
 
+    private fun awaitApplied(name: String, state: BudgetState, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 15000
+        while (!condition() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertTrue(
+            "timed out waiting for $name: busy=${state.busy} error=${state.lastError} banner=${state.banner}",
+            condition()
+        )
+    }
+
+    @Test
+    fun `apply transfer budget alone ignores an invalid salary draft and keeps salary bytes`() {
+        for (game in PesGame.entries) {
+            val state = openState(game, archiveFor(game))
+            val cs = ml(state)
+            val start = cs.originalValues!!
+            val fmt = MlBudget.forGame(game)
+            val newTransfer = start.transfer + 4_000_000L
+            state.setActiveCareer(cs.id)
+            state.transferDraft = state.shown(newTransfer).toString()
+            state.salaryCurrentDraft = "not-a-number"
+            val salaryWordBefore = fmt.salaryOffset?.let { MlBudget.u32(cs.pkg.bytes, it) }
+
+            state.applyTransferBudget()
+            awaitApplied("apply transfer $game", state) {
+                state.busy == null && (state.lastError != null || cs.transferError != null || cs.applied)
+            }
+            assertNull("$game transfer apply failed: ${state.lastError}", state.lastError)
+            assertNull(cs.transferError)
+            assertNull(cs.salaryError)
+            assertEquals("salary draft must stay untouched", "not-a-number", cs.salaryCurrentDraft)
+            assertEquals(MlBudget.Values(newTransfer, start.salaryCap), cs.appliedValues)
+            assertEquals(salaryWordBefore, fmt.salaryOffset?.let { MlBudget.u32(cs.working!!, it) })
+            assertEquals(newTransfer, fmt.read(cs.working!!)!!.transfer)
+            verifyExport(state, cs)
+        }
+    }
+
+    @Test
+    fun `apply salary budget alone ignores an invalid transfer draft and keeps transfer bytes`() {
+        for (game in PesGame.entries) {
+            val state = openState(game, archiveFor(game))
+            val cs = ml(state)
+            val start = cs.originalValues!!
+            val fmt = MlBudget.forGame(game)
+            enterSalary(state, cs, 20_000_000L, 5_000_000L)
+            cs.transferDraft = "bad-transfer-draft"
+            val transferWordBefore = MlBudget.u32(cs.pkg.bytes, fmt.transferOffset)
+
+            state.applySalaryBudget()
+            awaitApplied("apply salary $game", state) {
+                state.busy == null && (state.lastError != null || cs.salaryError != null || cs.applied)
+            }
+            assertNull("$game salary apply failed: ${state.lastError}", state.lastError)
+            assertNull(cs.salaryError)
+            assertNull(cs.transferError)
+            assertEquals("transfer draft must stay untouched", "bad-transfer-draft", cs.transferDraft)
+            assertEquals(MlBudget.Values(start.transfer, start.salaryCap + 5_000_000L), cs.appliedValues)
+            assertEquals(transferWordBefore, MlBudget.u32(cs.working!!, fmt.transferOffset))
+            assertTrue("salary drafts reset after apply", cs.salaryNewDraft.isBlank())
+            assertTrue("current salary draft resets after apply", cs.salaryCurrentDraft.isBlank())
+            verifyExport(state, cs)
+        }
+    }
+
+    @Test
+    fun `independent apply supports undo and revert without touching the other budget`() {
+        for (game in PesGame.entries) {
+            val state = openState(game, archiveFor(game))
+            val cs = ml(state)
+            val start = cs.originalValues!!
+            val fmt = MlBudget.forGame(game)
+            state.setActiveCareer(cs.id)
+            val first = start.transfer + 2_000_000L
+            val second = start.transfer + 6_000_000L
+            state.transferDraft = state.shown(first).toString()
+            state.applyTransferBudget()
+            awaitApplied("first apply $game", state) { state.busy == null && cs.applied }
+            assertNull(state.lastError)
+            state.transferDraft = state.shown(second).toString()
+            state.applyTransferBudget()
+            awaitApplied("second apply $game", state) { state.busy == null && cs.appliedValues?.transfer == second }
+            assertNull(state.lastError)
+
+            enterSalary(state, cs, 20_000_000L, 5_000_000L)
+            state.applySalaryBudget()
+            awaitApplied("salary apply $game", state) {
+                state.busy == null && cs.appliedValues?.salaryCap == start.salaryCap + 5_000_000L
+            }
+            assertNull(state.lastError)
+            val capAfterSalary = cs.appliedValues!!.salaryCap
+
+            // Undo the Transfer Budget only; the Salary Budget stays applied.
+            state.undoTransferBudget()
+            awaitApplied("undo transfer $game", state) { state.busy == null && cs.appliedValues?.transfer == first }
+            assertNull(state.lastError)
+            assertEquals(capAfterSalary, cs.appliedValues!!.salaryCap)
+            assertEquals(capAfterSalary, fmt.read(cs.working!!)!!.salaryCap)
+
+            // Revert the Transfer Budget to its imported value; Salary Budget stays applied.
+            state.revertTransferBudget()
+            awaitApplied("revert transfer $game", state) { state.busy == null && cs.appliedValues?.transfer == start.transfer }
+            assertNull(state.lastError)
+            assertEquals(capAfterSalary, cs.appliedValues!!.salaryCap)
+            assertEquals(start.transfer, fmt.read(cs.working!!)!!.transfer)
+            verifyExport(state, cs)
+        }
+    }
+
     @Test
     fun `pes 2017 and pes 2018 persistence failure does not report changes applied`() {
         for (game in PesGame.entries) {

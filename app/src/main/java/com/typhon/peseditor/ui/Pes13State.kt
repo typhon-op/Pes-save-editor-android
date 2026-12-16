@@ -78,6 +78,9 @@ class Pes13State(
     private var stateVersion = 0L
     private var stateWrittenVersion = -1L
 
+    /** Monotonic import token: an older import can never overwrite a newer one. */
+    private var importAttempt = 0L
+
     var currency by mutableStateOf(Pes13Currency.UNKNOWN)
         private set
 
@@ -368,13 +371,20 @@ class Pes13State(
     // ------------------------------------------------------------------ import
 
     fun importFolder(reader: Pes13FolderReader) {
+        if (busy != null) {
+            lastError = "Another action is running. Nothing was imported."
+            return
+        }
         if (hasUnsaved) {
             lastError = "The loaded folder has changes that are not exported. Export or revert them first."
             return
         }
+        val attempt = ++importAttempt
         run("Reading the folder") {
             val files = reader.readAll()
+            if (attempt != importAttempt) return@run
             val layout = Pes13Detect.detect(files, reader.label)
+            if (attempt != importAttempt) return@run
             val store = sessions
                 ?: throw Pes13Exception("Session storage is not available. Nothing was imported.")
             val id = store.ensureBackup(layout)
@@ -391,6 +401,7 @@ class Pes13State(
                 edits = emptyMap(),
                 undo = emptyList()
             )
+            if (attempt != importAttempt) return@run
             apply(layout, reader.label, generation, id)
             persistStateNow(store)
             val total = layout.originals.values.sumOf { it.size.toLong() }
@@ -1090,6 +1101,9 @@ class Pes13State(
         scope.launch {
             try {
                 withContext(ioDispatcher) { block() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                banner = "The action was cancelled. Nothing was changed."
+                throw e
             } catch (e: Pes13Exception) {
                 lastError = e.message
             } catch (e: Exception) {

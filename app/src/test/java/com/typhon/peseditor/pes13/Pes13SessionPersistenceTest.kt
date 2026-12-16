@@ -15,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * PES 2013 session store: commits, restart recovery, drafts, undo history and damaged files.
@@ -74,6 +75,58 @@ class Pes13SessionPersistenceTest {
 
     private fun backupFile(root: File, hash: String, path: String): File =
         File(File(File(root, "backups"), hash), path)
+
+    @Test
+    fun `second import replaces every displayed value of the previous folder`() {
+        val root = tempRoot()
+        val s = state(root)
+        s.importFolder(reader())
+        awaitIdle(s)
+        assertNull(s.lastError)
+        s.setActive(ml01)
+        s.selectCurrency(Pes13Currency.EUR)
+        s.draftGp("12345")
+        s.draftClub("999")
+        s.saveChanges()
+        awaitIdle(s)
+        assertNull(s.lastError)
+        assertNotNull(s.activeGp)
+        s.revertAll()
+        awaitIdle(s)
+        assertNull(s.lastError)
+        assertFalse(s.hasUnsaved)
+
+        val otherFiles = listOf(
+            Pes13TreeFile("Pro Evolution Soccer 2013/save/ML01.bin", Pes13Fixtures.masterLeague(club = "OTHER CLUB", clubValue = 7_000_000_000L)),
+            Pes13TreeFile("Pro Evolution Soccer 2013/save/BL01.bin", Pes13Fixtures.becomeALegend()),
+            Pes13TreeFile("Pro Evolution Soccer 2013/save/OPTION.bin", Pes13Fixtures.option())
+        )
+        s.importFolder(reader(otherFiles))
+        awaitIdle(s)
+        assertNull("second import failed: ${s.lastError}", s.lastError)
+        assertEquals("KONAMI", s.sourceLabel)
+        assertEquals(2, s.careerRows().size)
+        assertEquals(otherFiles.map { it.path }.sorted(), s.layout!!.saves.keys.toList().sorted())
+        assertEquals("OTHER CLUB", s.layout!!.saves.getValue(ml01).header.club)
+        assertTrue("no old applied edits may survive", s.session!!.editsFor(ml01).isEmpty)
+        assertFalse(s.draftsPending)
+        assertEquals("", s.gpDraft)
+        assertEquals("", s.clubDraft)
+        assertTrue(s.session!!.editsFor(bl01).isEmpty)
+    }
+
+    @Test
+    fun `an oversized folder file is refused before it is read into memory`() {
+        val dir = tempRoot()
+        val saveDir = File(dir, "Pro Evolution Soccer 2013/save").apply { mkdirs() }
+        File(saveDir, "OPTION.bin").writeBytes(Pes13Fixtures.option())
+        val huge = File(saveDir, "UNKNOWN.bin")
+        RandomAccessFile(huge, "rw").use { it.setLength(Pes13Detect.MAX_FILE_BYTES + 1) }
+        val error = runCatching { LocalFolder(dir, "KONAMI").readAll() }.exceptionOrNull()
+        assertNotNull("a file over 64 MB must be refused", error)
+        assertTrue(error is Pes13Exception)
+        assertTrue(error!!.message!!.contains("larger than 64 MB"))
+    }
 
     @Test
     fun `session survives process death with applied edits, drafts, selection and active career`() {

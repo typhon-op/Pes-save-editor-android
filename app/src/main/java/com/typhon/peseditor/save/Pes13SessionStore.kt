@@ -13,6 +13,7 @@ import com.typhon.peseditor.pes13.Pes13Session
 import com.typhon.peseditor.pes13.Pes13TreeFile
 import com.typhon.peseditor.pes13.Pes13Undo
 import java.io.File
+import java.security.MessageDigest
 
 /** Health of the immutable original folder copy kept for one folder hash. */
 enum class BackupStatus { OK, MISSING, DAMAGED }
@@ -115,9 +116,9 @@ class Pes13SessionStore(
         if (!isSha256(folderHash)) return BackupStatus.DAMAGED
         val folder = File(backupRoot, folderHash)
         if (!folder.isDirectory) return BackupStatus.MISSING
-        val files = readTree(folder) ?: return BackupStatus.DAMAGED
+        val files = listTreeFiles(folder) ?: return BackupStatus.DAMAGED
         if (files.isEmpty()) return BackupStatus.DAMAGED
-        return if (Pes13Session.folderHash(files) == folderHash) BackupStatus.OK else BackupStatus.DAMAGED
+        return if (folderHashOnDisk(files) == folderHash) BackupStatus.OK else BackupStatus.DAMAGED
     }
 
     /** Verified original files of the backup, or null when the backup is missing or damaged. */
@@ -150,14 +151,13 @@ class Pes13SessionStore(
                 val file = File(tmp, path)
                 file.parentFile?.mkdirs()
                 sync.writeDurable(file, bytes)
-                val read = runCatching { file.readBytes() }.getOrNull()
-                if (read == null || !read.contentEquals(bytes)) {
+                if (runCatching { fileSha256(file) }.getOrNull() != Hashing.sha256(bytes)) {
                     throw Pes13Exception("The backup of $path could not be verified. Nothing was changed.")
                 }
             }
-            val onDisk = readTree(tmp)
+            val onDisk = listTreeFiles(tmp)
                 ?: throw Pes13Exception("The private backup could not be read back. Nothing was changed.")
-            if (Pes13Session.folderHash(onDisk) != id) {
+            if (folderHashOnDisk(onDisk) != id) {
                 throw Pes13Exception("The private backup did not verify. Nothing was changed.")
             }
             val target = File(backupRoot, id)
@@ -664,6 +664,58 @@ class Pes13SessionStore(
     )
 
     // --------------------------------------------------------------- internals
+
+    /** Relative paths of every file below [folder], excluding the root `.verified` marker. */
+    private fun listTreeFiles(folder: File): Map<String, File>? {
+        if (!folder.isDirectory) return null
+        val out = LinkedHashMap<String, File>()
+        fun walk(dir: File, prefix: String): Boolean {
+            val children = dir.listFiles() ?: return false
+            for (child in children) {
+                val rel = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
+                if (child.isDirectory) {
+                    if (!walk(child, rel)) return false
+                } else if (child.isFile) {
+                    if (prefix.isEmpty() && child.name == ".verified") continue
+                    out[rel] = child
+                }
+            }
+            return true
+        }
+        return if (walk(folder, "")) out else null
+    }
+
+    /** The same SHA-256 as [Pes13Session.folderHash], read file by file without holding the folder. */
+    private fun folderHashOnDisk(files: Map<String, File>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        for (path in files.keys.sorted()) {
+            digest.update(path.toByteArray(Charsets.UTF_8))
+            digest.update(0)
+            files.getValue(path).inputStream().use { input ->
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                }
+            }
+            digest.update(0)
+        }
+        return Hashing.hex(digest.digest())
+    }
+
+    private fun fileSha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        file.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return Hashing.hex(digest.digest())
+    }
 
     private fun readTree(folder: File): Map<String, ByteArray>? {
         if (!folder.isDirectory) return null

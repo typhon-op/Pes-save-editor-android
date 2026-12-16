@@ -60,7 +60,7 @@ fun Pes13Content(
     onExportFolder: () -> Unit,
     portrait: Boolean
 ) {
-    FolderCard(state, onImportFolder, onExportFolder, portrait)
+    FolderCard(state)
     Spacer(Modifier.height(10.dp))
     CurrencyCard13(state)
     if (state.lastError == null && state.layout == null) {
@@ -81,14 +81,8 @@ fun Pes13Content(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FolderCard(
-    state: Pes13State,
-    onImport: () -> Unit,
-    onExport: () -> Unit,
-    portrait: Boolean
-) {
+private fun FolderCard(state: Pes13State) {
     val pal = LocalPalette.current
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.accent, glow = state.isLoaded) {
         SectionHeader(
@@ -99,27 +93,11 @@ private fun FolderCard(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            "Select your KONAMI save folder. Typhon works on a copy and never overwrites your " +
-                "original files.",
+            "Use Import folder and Export folder above. Typhon works on a copy and never " +
+                "overwrites your original files. The exported folder must be copied back to " +
+                "Documents/KONAMI so the game finds it.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
-        )
-        Spacer(Modifier.height(10.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ActionButton(
-                "Import folder", onImport, accent = pal.accent, filled = true,
-                compact = portrait, icon = FootballIcon.IMPORT
-            )
-            ActionButton(
-                "Export folder", onExport, accent = pal.accent,
-                enabled = state.canExport, compact = portrait, icon = FootballIcon.EXPORT
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            "The exported folder must be copied back to Documents/KONAMI so the game finds it.",
-            style = MaterialTheme.typography.labelSmall,
-            color = pal.textFaint
         )
         Spacer(Modifier.height(4.dp))
         Text(
@@ -548,28 +526,33 @@ fun Pes13BottomBar(state: Pes13State) {
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
+            ActionButton(
+                "Save changes",
+                { state.saveChanges() },
+                modifier = Modifier.fillMaxWidth(),
+                accent = pal.accent,
+                enabled = state.isLoaded,
+                filled = true,
+                glow = state.draftsPending,
+                icon = FootballIcon.SAVE
+            )
+            Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton(
-                    "Save changes",
-                    { state.saveChanges() },
-                    modifier = Modifier.weight(1f),
-                    accent = pal.accent,
-                    enabled = state.isLoaded,
-                    filled = true,
-                    glow = state.draftsPending,
-                    icon = FootballIcon.SAVE
-                )
                 ActionButton(
                     "Undo",
                     { state.undoLast() },
+                    modifier = Modifier.weight(1f),
                     accent = pal.textMuted,
+                    compact = true,
                     enabled = state.canUndo,
                     icon = FootballIcon.UNDO
                 )
                 ActionButton(
                     "Revert all",
                     { state.revertAll() },
+                    modifier = Modifier.weight(1f),
                     accent = pal.textMuted,
+                    compact = true,
                     enabled = state.isLoaded && state.hasUnsaved,
                     icon = FootballIcon.REVERT
                 )

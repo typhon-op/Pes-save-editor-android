@@ -91,6 +91,14 @@ class CareerState internal constructor(
     /** Validation error of this career from the last SAVE CHANGES attempt. */
     var error by mutableStateOf<String?>(null)
 
+    /** Validation error of one budget field from its own APPLY action. */
+    var transferError by mutableStateOf<String?>(null)
+    var salaryError by mutableStateOf<String?>(null)
+
+    /** Previous applied words of each budget field, newest last, for independent Undo. */
+    internal val transferUndo = ArrayDeque<Long>()
+    internal val salaryUndo = ArrayDeque<Long>()
+
     val applied: Boolean get() = working != null
 
     internal fun publishApplied(payload: ByteArray?, values: MlBudget.Values?, focus: Int?) {
@@ -98,6 +106,13 @@ class CareerState internal constructor(
         appliedValues = values
         appliedFocus = focus
         error = null
+    }
+
+    /** Publishes one budget field without clearing the validation state of the other field. */
+    internal fun publishBudgetField(payload: ByteArray, values: MlBudget.Values, transfer: Boolean) {
+        working = payload
+        appliedValues = values
+        if (transfer) transferError = null else salaryError = null
     }
 
 }
@@ -255,6 +270,373 @@ class BudgetState(
         syncDraftsToApplied(cs)
         cs.error = null
         banner = "Drafts dropped for ${cs.displayName}. Applied changes stay in memory."
+    }
+
+    /** True when the active transfer draft differs from its applied word. */
+    val transferPending: Boolean
+        get() = activeMl?.let { cs ->
+            val base = cs.appliedValues ?: cs.originalValues ?: return@let false
+            cs.transferDraft.trim() != currency.displayOrNull(base.transfer)?.toString().orEmpty()
+        } == true
+
+    /** True when the active salary drafts hold a change. */
+    val salaryPending: Boolean
+        get() = activeMl?.let { cs ->
+            cs.salaryCurrentDraft.isNotBlank() || cs.salaryNewDraft.isNotBlank()
+        } == true
+
+    val canUndoTransfer: Boolean get() = activeMl?.let { it.transferUndo.isNotEmpty() } == true
+    val canUndoSalary: Boolean get() = activeMl?.let { it.salaryUndo.isNotEmpty() } == true
+
+    /** True when the applied transfer word differs from the imported one. */
+    val transferRevertable: Boolean
+        get() = activeMl?.let { cs ->
+            val original = cs.originalValues ?: return@let false
+            (cs.appliedValues ?: original).transfer != original.transfer
+        } == true
+
+    /** True when the applied salary cap differs from the imported one. */
+    val salaryRevertable: Boolean
+        get() = activeMl?.let { cs ->
+            val original = cs.originalValues ?: return@let false
+            (cs.appliedValues ?: original).salaryCap != original.salaryCap
+        } == true
+
+    /** Puts the transfer draft back to its applied value. The salary draft is not touched. */
+    fun resetTransferDraft() {
+        val cs = activeMl ?: return
+        val base = cs.appliedValues ?: cs.originalValues ?: return
+        cs.transferDraft = currency.displayOrNull(base.transfer)?.toString().orEmpty()
+        cs.transferError = null
+    }
+
+    /** Puts the salary drafts back to empty. The transfer draft is not touched. */
+    fun resetSalaryDraft() {
+        val cs = activeMl ?: return
+        cs.salaryCurrentDraft = ""
+        cs.salaryNewDraft = ""
+        cs.salaryError = null
+    }
+
+    /**
+     * Validates and applies only the Transfer Budget draft. The Salary Budget draft, its
+     * validation error, its applied word and its binary bytes are not touched.
+     */
+    fun applyTransferBudget() {
+        if (busy != null) return
+        val cs = activeMl ?: run {
+            lastError = "Select a Master League career first."
+            return
+        }
+        val fmt = budgetFor(cs)
+        val start = cs.originalValues ?: run {
+            cs.transferError = "The budget block in this save was not recognised, so nothing can be written."
+            lastError = "${careerName(cs)}: ${cs.transferError}"
+            return
+        }
+        val base = cs.appliedValues ?: start
+        cs.transferError = null
+        val draft = draftTransferOf(cs)
+        if (draft == null) {
+            val message = transferInvalidMessage(cs)
+            cs.transferError = message
+            lastError = message
+            return
+        }
+        val wanted = quantise(draft)
+        if (wanted == base.transfer) {
+            cs.transferError = "Enter a different Transfer Budget before you apply."
+            lastError = "${careerName(cs)}: ${cs.transferError}"
+            return
+        }
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.writeTransfer(payload, wanted)) {
+            cs.transferError = "The budget block was not recognised, so nothing was written."
+            lastError = "${careerName(cs)}: ${cs.transferError}"
+            return
+        }
+        val check = fmt.read(payload)
+        if (check == null || check.transfer != wanted || check.salaryCap != base.salaryCap) {
+            cs.transferError = "The edited Transfer Budget did not read back. Nothing was changed."
+            lastError = "${careerName(cs)}: ${cs.transferError}"
+            return
+        }
+        val stray = strayBytes(payload, source, listOf(fmt.transferOffset until fmt.transferOffset + 4))
+        if (stray > 0) {
+            cs.transferError = "$stray byte(s) outside the Transfer Budget field changed. Nothing was changed."
+            lastError = "${careerName(cs)}: ${cs.transferError}"
+            return
+        }
+        commitBudgetField(
+            cs = cs,
+            payload = payload,
+            values = check,
+            transfer = true,
+            previous = base.transfer,
+            undoAdd = base.transfer,
+            undoPop = false,
+            success = "Transfer Budget applied for ${careerName(cs)} · press EXPORT SAVE"
+        )
+    }
+
+    /**
+     * Validates and applies only the Salary Budget drafts. The Transfer Budget draft, its
+     * validation error, its applied word and its binary bytes are not touched.
+     */
+    fun applySalaryBudget() {
+        if (busy != null) return
+        val cs = activeMl ?: run {
+            lastError = "Select a Master League career first."
+            return
+        }
+        val fmt = budgetFor(cs)
+        val start = cs.originalValues ?: run {
+            cs.salaryError = "The budget block in this save was not recognised, so nothing can be written."
+            lastError = "${careerName(cs)}: ${cs.salaryError}"
+            return
+        }
+        val base = cs.appliedValues ?: start
+        cs.salaryError = null
+        val plannedCap = plannedCapOf(cs)
+        if (plannedCap == null) {
+            val message = salaryInvalidMessage(cs, base)
+            cs.salaryError = message
+            lastError = message
+            return
+        }
+        val wantedCap = quantise(plannedCap)
+        if (wantedCap == base.salaryCap) {
+            cs.salaryError = "Enter a different Salary Budget before you apply."
+            lastError = "${careerName(cs)}: ${cs.salaryError}"
+            return
+        }
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.writeSalary(payload, wantedCap)) {
+            cs.salaryError = "The budget block was not recognised, so nothing was written."
+            lastError = "${careerName(cs)}: ${cs.salaryError}"
+            return
+        }
+        val check = fmt.read(payload)
+        if (check == null || check.transfer != base.transfer || check.salaryCap != wantedCap) {
+            cs.salaryError = "The edited Salary Budget did not read back. Nothing was changed."
+            lastError = "${careerName(cs)}: ${cs.salaryError}"
+            return
+        }
+        val salaryOffset = fmt.salaryOffset
+        if (salaryOffset == null ||
+            strayBytes(payload, source, listOf(salaryOffset until salaryOffset + 4)) > 0
+        ) {
+            cs.salaryError = "Bytes outside the Salary Budget field changed. Nothing was changed."
+            lastError = "${careerName(cs)}: ${cs.salaryError}"
+            return
+        }
+        commitBudgetField(
+            cs = cs,
+            payload = payload,
+            values = check,
+            transfer = false,
+            previous = base.salaryCap,
+            undoAdd = base.salaryCap,
+            undoPop = false,
+            success = "Salary Budget applied for ${careerName(cs)} · press EXPORT SAVE"
+        )
+    }
+
+    /** Restores the previous applied Transfer Budget. The Salary Budget is not touched. */
+    fun undoTransferBudget() {
+        if (busy != null) return
+        val cs = activeMl ?: return
+        val previous = cs.transferUndo.lastOrNull() ?: run {
+            banner = "Nothing to undo for the Transfer Budget."
+            return
+        }
+        val fmt = budgetFor(cs)
+        val base = cs.appliedValues ?: cs.originalValues ?: return
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.writeTransfer(payload, previous)) return
+        val check = fmt.read(payload) ?: return
+        if (check.transfer != previous || check.salaryCap != base.salaryCap) return
+        commitBudgetField(
+            cs = cs,
+            payload = payload,
+            values = check,
+            transfer = true,
+            previous = base.transfer,
+            undoAdd = null,
+            undoPop = true,
+            success = "Transfer Budget undone for ${careerName(cs)}"
+        )
+    }
+
+    /** Restores the previous applied Salary Budget. The Transfer Budget is not touched. */
+    fun undoSalaryBudget() {
+        if (busy != null) return
+        val cs = activeMl ?: return
+        val previous = cs.salaryUndo.lastOrNull() ?: run {
+            banner = "Nothing to undo for the Salary Budget."
+            return
+        }
+        val fmt = budgetFor(cs)
+        val base = cs.appliedValues ?: cs.originalValues ?: return
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.writeSalary(payload, previous)) return
+        val check = fmt.read(payload) ?: return
+        if (check.transfer != base.transfer || check.salaryCap != previous) return
+        commitBudgetField(
+            cs = cs,
+            payload = payload,
+            values = check,
+            transfer = false,
+            previous = base.salaryCap,
+            undoAdd = null,
+            undoPop = true,
+            success = "Salary Budget undone for ${careerName(cs)}"
+        )
+    }
+
+    /** Restores the imported Transfer Budget. The Salary Budget stays as applied. */
+    fun revertTransferBudget() {
+        if (busy != null) return
+        val cs = activeMl ?: return
+        val original = cs.originalValues ?: return
+        val base = cs.appliedValues ?: original
+        if (base.transfer == original.transfer) {
+            banner = "The Transfer Budget already holds its imported value."
+            return
+        }
+        val fmt = budgetFor(cs)
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.writeTransfer(payload, original.transfer)) return
+        val check = fmt.read(payload) ?: return
+        if (check.transfer != original.transfer || check.salaryCap != base.salaryCap) return
+        commitBudgetField(
+            cs = cs,
+            payload = payload,
+            values = check,
+            transfer = true,
+            previous = base.transfer,
+            undoAdd = base.transfer,
+            undoPop = false,
+            success = "Transfer Budget restored to its imported value for ${careerName(cs)}"
+        )
+    }
+
+    /** Restores the imported Salary Budget cap. The Transfer Budget stays as applied. */
+    fun revertSalaryBudget() {
+        if (busy != null) return
+        val cs = activeMl ?: return
+        val original = cs.originalValues ?: return
+        val base = cs.appliedValues ?: original
+        if (base.salaryCap == original.salaryCap) {
+            banner = "The Salary Budget already holds its imported value."
+            return
+        }
+        val fmt = budgetFor(cs)
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.writeSalary(payload, original.salaryCap)) return
+        val check = fmt.read(payload) ?: return
+        if (check.transfer != base.transfer || check.salaryCap != original.salaryCap) return
+        commitBudgetField(
+            cs = cs,
+            payload = payload,
+            values = check,
+            transfer = false,
+            previous = base.salaryCap,
+            undoAdd = base.salaryCap,
+            undoPop = false,
+            success = "Salary Budget restored to its imported value for ${careerName(cs)}"
+        )
+    }
+
+    /** Commits one budget field change through the generation transaction. */
+    private fun commitBudgetField(
+        cs: CareerState,
+        payload: ByteArray,
+        values: MlBudget.Values,
+        transfer: Boolean,
+        previous: Long,
+        undoAdd: Long?,
+        undoPop: Boolean,
+        success: String
+    ) {
+        val store = sessions
+        val snapshot = snapshotId
+        if (store == null || snapshot == null) {
+            val message = "Session storage is not available. Nothing was applied."
+            if (transfer) cs.transferError = message else cs.salaryError = message
+            lastError = message
+            return
+        }
+        val ticket = coordinator.ticket(if (transfer) "apply-transfer" else "apply-salary")
+        busy = "Applying budget"
+        val working = HashMap<String, ByteArray>()
+        for (career in careers) {
+            val bytes = if (career.id == cs.id) payload else career.working
+            if (bytes != null) working[career.id] = bytes
+        }
+        val records = sessionCareers(careers, mapOf(cs.id to Edit(payload, values, cs.appliedFocus)))
+        scope.launch {
+            try {
+                coordinator.execute(ticket) { generation ->
+                    fun publish() {
+                        if (transfer) {
+                            if (undoAdd != null) cs.transferUndo.addLast(undoAdd)
+                            if (undoPop) cs.transferUndo.removeLastOrNull()
+                            cs.transferDraft = currency.displayOrNull(values.transfer)?.toString().orEmpty()
+                        } else {
+                            if (undoAdd != null) cs.salaryUndo.addLast(undoAdd)
+                            if (undoPop) cs.salaryUndo.removeLastOrNull()
+                            cs.salaryCurrentDraft = ""
+                            cs.salaryNewDraft = ""
+                        }
+                        cs.publishBudgetField(payload, values, transfer)
+                        cs.error = null
+                    }
+                    val record = SessionStore.Session(
+                        sourceSha256 = snapshot,
+                        sourceSize = sourceBytesSize,
+                        sourceName = sourceName ?: "save.zip",
+                        sourceUri = sourceUri,
+                        archive = backup?.archive == true,
+                        packagePath = "",
+                        payloadSize = 0L,
+                        transfer = 0L,
+                        salaryCap = 0L,
+                        workingSha256 = null,
+                        applied = false,
+                        updatedAt = System.currentTimeMillis(),
+                        careers = records
+                    )
+                    coordinator.commitSection {
+                        val outcome = withContext(Dispatchers.IO) {
+                            store.commitBatch(generation, record, working)
+                        }
+                        publish()
+                        banner = when (outcome) {
+                            is SessionStore.Outcome.Committed -> success
+                            is SessionStore.Outcome.Unconfirmed ->
+                                "$success, but the storage did not confirm the commit. " +
+                                    "It will be checked at the next start."
+                        }
+                    }
+                }
+            } catch (e: StaleOperationException) {
+                lastError = "A newer action replaced this change. Nothing was applied."
+            } catch (e: CancellationException) {
+                banner = "The change was cancelled before it was committed. Nothing was applied."
+            } catch (e: Exception) {
+                lastError = "The budget was not applied: " +
+                    "${e.message ?: "The session could not be stored."} Nothing was changed."
+            } finally {
+                busy = null
+            }
+        }
     }
 
     private fun detectCurrency(payload: ByteArray?): Currency? {
@@ -1028,6 +1410,17 @@ class BudgetState(
                 coordinator.execute(ticket) { generation ->
                     fun publish() {
                         for (p in planned) {
+                            val before = p.cs.appliedValues ?: p.cs.originalValues
+                            if (p.values != null && before != null) {
+                                if (p.values.transfer != before.transfer) {
+                                    p.cs.transferUndo.addLast(before.transfer)
+                                }
+                                if (p.values.salaryCap != before.salaryCap) {
+                                    p.cs.salaryUndo.addLast(before.salaryCap)
+                                }
+                            }
+                            p.cs.transferError = null
+                            p.cs.salaryError = null
                             p.cs.publishApplied(p.payload, p.values, p.focus)
                             // Put the drafts back to the values just applied. A repeated Save
                             // Changes then sees no draft and cannot apply the same edit twice.
@@ -1721,6 +2114,10 @@ class BudgetState(
                                         start?.transfer?.let { currency.displayOrNull(it)?.toString() }.orEmpty()
                                     cs.salaryCurrentDraft = ""
                                     cs.salaryNewDraft = ""
+                                    cs.transferUndo.clear()
+                                    cs.salaryUndo.clear()
+                                    cs.transferError = null
+                                    cs.salaryError = null
                                 } else {
                                     cs.focusDraft = cs.originalFocus?.toString().orEmpty()
                                 }

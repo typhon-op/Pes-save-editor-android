@@ -560,9 +560,49 @@ private fun TransferCard(state: BudgetState, modifier: Modifier) {
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
         )
+        Spacer(Modifier.height(8.dp))
+        ActionButton(
+            "Apply Transfer Budget",
+            { state.applyTransferBudget() },
+            modifier = Modifier.fillMaxWidth(),
+            accent = pal.accent,
+            filled = true,
+            compact = true,
+            enabled = state.budgetsReadable && state.busy == null,
+            glow = state.transferPending,
+            icon = FootballIcon.SAVE
+        )
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ActionButton(
+                "Reset draft",
+                { state.resetTransferDraft() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = state.transferDraft.isNotEmpty() && state.busy == null,
+                icon = FootballIcon.UNDO
+            )
+            ActionButton(
+                "Undo",
+                { state.undoTransferBudget() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = state.canUndoTransfer && state.busy == null,
+                icon = FootballIcon.UNDO
+            )
+            ActionButton(
+                "Revert",
+                { state.revertTransferBudget() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = state.transferRevertable && state.busy == null,
+                icon = FootballIcon.REVERT
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SalaryCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
@@ -631,6 +671,45 @@ private fun SalaryCard(state: BudgetState, modifier: Modifier) {
             style = MaterialTheme.typography.labelSmall,
             color = if (wages != null) pal.textMuted else pal.textFaint
         )
+        Spacer(Modifier.height(8.dp))
+        ActionButton(
+            "Apply Salary Budget",
+            { state.applySalaryBudget() },
+            modifier = Modifier.fillMaxWidth(),
+            accent = pal.accentAlt,
+            filled = true,
+            compact = true,
+            enabled = state.budgetsReadable && state.salarySupported && state.busy == null,
+            glow = state.salaryPending,
+            icon = FootballIcon.SAVE
+        )
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ActionButton(
+                "Reset drafts",
+                { state.resetSalaryDraft() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = (state.salaryCurrentDraft.isNotEmpty() || state.salaryNewDraft.isNotEmpty()) && state.busy == null,
+                icon = FootballIcon.UNDO
+            )
+            ActionButton(
+                "Undo",
+                { state.undoSalaryBudget() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = state.canUndoSalary && state.busy == null,
+                icon = FootballIcon.UNDO
+            )
+            ActionButton(
+                "Revert",
+                { state.revertSalaryBudget() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = state.salaryRevertable && state.busy == null,
+                icon = FootballIcon.REVERT
+            )
+        }
     }
 }
 
@@ -917,28 +996,33 @@ private fun BottomBar(state: BudgetState) {
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
+            ActionButton(
+                "Save changes",
+                { state.saveChanges() },
+                modifier = Modifier.fillMaxWidth(),
+                accent = pal.accent,
+                enabled = state.canSave,
+                filled = true,
+                glow = state.draftsDirty || state.canSave,
+                icon = FootballIcon.SAVE
+            )
+            Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton(
-                    "Save changes",
-                    { state.saveChanges() },
-                    modifier = Modifier.weight(1f),
-                    accent = pal.accent,
-                    enabled = state.canSave,
-                    filled = true,
-                    glow = state.draftsDirty || state.canSave,
-                    icon = FootballIcon.SAVE
-                )
                 ActionButton(
                     "Undo",
                     { state.undoDrafts() },
+                    modifier = Modifier.weight(1f),
                     accent = pal.textMuted,
+                    compact = true,
                     enabled = state.draftsDirty,
                     icon = FootballIcon.UNDO
                 )
                 ActionButton(
                     "Revert all",
                     { state.revert() },
+                    modifier = Modifier.weight(1f),
                     accent = pal.textMuted,
+                    compact = true,
                     enabled = state.isLoaded && state.hasUnsaved,
                     icon = FootballIcon.REVERT
                 )

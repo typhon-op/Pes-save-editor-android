@@ -1,7 +1,11 @@
 package com.typhon.peseditor.pes13
 
 import com.typhon.peseditor.core.Hashing
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.concurrent.CancellationException
 
 /** One file read from a save folder, with its path relative to the folder the user picked. */
 class Pes13TreeFile(val path: String, val bytes: ByteArray)
@@ -669,16 +673,16 @@ class Pes13Session(val layout: Pes13Layout) {
     }
 
     companion object {
-        /** One hash over the folder: paths and bytes, in path order. */
+        /** One hash over the folder: paths and bytes, in path order, streamed into SHA-256. */
         fun folderHash(files: Map<String, ByteArray>): String {
-            val out = java.io.ByteArrayOutputStream()
+            val digest = MessageDigest.getInstance("SHA-256")
             for (path in files.keys.sorted()) {
-                out.write(path.toByteArray(Charsets.UTF_8))
-                out.write(0)
-                out.write(files.getValue(path))
-                out.write(0)
+                digest.update(path.toByteArray(Charsets.UTF_8))
+                digest.update(0)
+                digest.update(files.getValue(path))
+                digest.update(0)
             }
-            return Hashing.sha256(out.toByteArray())
+            return Hashing.hex(digest.digest())
         }
     }
 }
@@ -699,10 +703,24 @@ class LocalFolder(private val root: File, override val label: String = root.name
                 if (child.isDirectory) {
                     walk(child, if (prefix.isEmpty()) child.name else "$prefix/${child.name}", depth + 1)
                 } else if (child.isFile) {
+                    val name = child.name
+                    val size = child.length()
+                    if (size > Pes13Detect.MAX_FILE_BYTES) {
+                        throw Pes13Exception("$name is larger than 64 MB, which no PES 2013 save is.")
+                    }
+                    val bytes = try {
+                        child.inputStream().use { Pes13FolderIo.readBounded(it, name, size) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Pes13Exception) {
+                        throw e
+                    } catch (e: Exception) {
+                        throw Pes13Exception("Could not read $name: ${e.message ?: e.javaClass.simpleName}")
+                    }
                     out.add(
                         Pes13TreeFile(
                             if (prefix.isEmpty()) child.name else "$prefix/${child.name}",
-                            child.readBytes()
+                            bytes
                         )
                     )
                 }
@@ -728,6 +746,54 @@ class LocalFolder(private val root: File, override val label: String = root.name
                 throw Pes13Exception("Could not replace ${target.name}.")
             }
             if (!tmp.renameTo(target)) throw Pes13Exception("Could not write ${target.name}.")
+        }
+    }
+}
+
+/** Bounded file reads, so one oversized file cannot allocate an unbounded buffer. */
+internal object Pes13FolderIo {
+    const val MAX_FILE_BYTES = Pes13Detect.MAX_FILE_BYTES
+
+    fun readBounded(input: InputStream, name: String, expectedSize: Long? = null): ByteArray {
+        if (expectedSize != null && expectedSize > MAX_FILE_BYTES) {
+            throw Pes13Exception("$name is larger than 64 MB, which no PES 2013 save is.")
+        }
+        if (expectedSize != null && expectedSize >= 0L && expectedSize <= Int.MAX_VALUE) {
+            val size = expectedSize.toInt()
+            val out = ByteArray(size)
+            var pos = 0
+            while (pos < size) {
+                checkCancelled()
+                val n = input.read(out, pos, size - pos)
+                if (n < 0) {
+                    throw Pes13Exception("$name ended early: read $pos of $size bytes.")
+                }
+                pos += n
+            }
+            if (input.read() != -1) {
+                throw Pes13Exception("$name grew while it was being read.")
+            }
+            return out
+        }
+        val out = ByteArrayOutputStream(64 * 1024)
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            checkCancelled()
+            val n = input.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > MAX_FILE_BYTES) {
+                throw Pes13Exception("$name is larger than 64 MB, which no PES 2013 save is.")
+            }
+            out.write(buffer, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun checkCancelled() {
+        if (Thread.currentThread().isInterrupted) {
+            throw CancellationException("The folder import was cancelled.")
         }
     }
 }
