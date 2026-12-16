@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import com.typhon.peseditor.core.Hashing
+import com.typhon.peseditor.saf.SafSupport
 
 /**
  * File names for an export. A duplicate is never resolved by appending a number after ".zip";
@@ -114,6 +115,7 @@ class SafExport(private val context: Context) {
         if (!ExportNames.isCleanArchiveName(name)) {
             return DeliveryResult.Failed("The export name $name does not end in .zip.")
         }
+        SafSupport.restrictedTreeReason(tree)?.let { return DeliveryResult.Failed(it) }
         val root = runCatching { DocumentsContract.getTreeDocumentId(tree) }.getOrNull()
             ?: return DeliveryResult.Failed("The destination folder could not be read.")
         val names = fileNames(tree)
@@ -132,15 +134,29 @@ class SafExport(private val context: Context) {
                 DocumentsContract.createDocument(resolver, rootUri, "application/zip", name)
                     ?: return DeliveryResult.Failed("The file $name could not be created in the folder you picked.")
             }
+        } catch (e: SecurityException) {
+            return DeliveryResult.Failed(
+                "Access to the destination was denied or revoked. Pick the folder again. " +
+                    "Nothing was written."
+            )
+        } catch (e: UnsupportedOperationException) {
+            return DeliveryResult.Failed(
+                "The provider does not support creating $name in that folder."
+            )
         } catch (e: Exception) {
             return DeliveryResult.Failed("The file $name could not be created: ${e.message ?: "the provider refused it"}.")
         }
 
         try {
-            resolver.openOutputStream(target, "wt")?.use { out ->
+            openForWrite(target)?.use { out ->
                 out.write(bytes)
                 out.flush()
             } ?: return DeliveryResult.Failed("The file $name could not be opened for writing.")
+        } catch (e: SecurityException) {
+            return DeliveryResult.Failed(
+                "Access to the destination was denied or revoked. Pick the folder again. " +
+                    "The file $name was not verified."
+            )
         } catch (e: Exception) {
             return DeliveryResult.Failed("The file $name could not be written: ${e.message ?: "the provider refused it"}.")
         }
@@ -168,6 +184,77 @@ class SafExport(private val context: Context) {
             sha256 = Hashing.sha256(stored),
             uri = target.toString()
         )
+    }
+
+    /**
+     * Writes one export to a document URI returned by ACTION_CREATE_DOCUMENT. The system picker
+     * already resolved the name and destination. The file is read back and checked exactly as
+     * for folder export; a revoked grant or provider error is reported, never hidden.
+     */
+    fun writeDocument(
+        uri: Uri,
+        suggestedName: String,
+        bytes: ByteArray,
+        verifyStored: ((ByteArray) -> String?)? = null
+    ): DeliveryResult {
+        if (!ExportNames.isCleanArchiveName(suggestedName)) {
+            return DeliveryResult.Failed("The export name $suggestedName does not end in .zip.")
+        }
+        try {
+            openForWrite(uri)?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: return DeliveryResult.Failed(
+                "The provider does not support writing the selected document."
+            )
+        } catch (e: SecurityException) {
+            return DeliveryResult.Failed(
+                "Access to the selected document was denied or revoked. Pick a new file. " +
+                    "Nothing is verified."
+            )
+        } catch (e: Exception) {
+            return DeliveryResult.Failed(
+                "The selected file could not be written: ${e.message ?: "the provider refused it"}."
+            )
+        }
+        val stored = try {
+            resolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (e: Exception) {
+            null
+        } ?: return DeliveryResult.Failed(
+            "The file was written but could not be read back. Check the destination before you use it."
+        )
+        if (stored.size != bytes.size || !stored.contentEquals(bytes)) {
+            return DeliveryResult.Failed(
+                "The selected file holds ${stored.size} byte(s) but ${bytes.size} were written. " +
+                    "It is not verified."
+            )
+        }
+        verifyStored?.invoke(stored)?.let { issue ->
+            return DeliveryResult.Failed("The written ZIP did not pass its content check: $issue")
+        }
+        val storedName = SafSupport.displayName(resolver, uri) ?: suggestedName
+        return DeliveryResult.Written(
+            name = storedName,
+            folder = SafSupport.locationLabel(uri),
+            size = stored.size.toLong(),
+            sha256 = Hashing.sha256(stored),
+            uri = uri.toString()
+        )
+    }
+
+    /** Display name of a document URI, or null when the provider does not answer. */
+    fun documentName(uri: Uri): String? = SafSupport.displayName(resolver, uri)
+
+    /** A short label for the folder of a document URI. */
+    fun documentLocation(uri: Uri): String = SafSupport.locationLabel(uri)
+
+    private fun openForWrite(uri: Uri): java.io.OutputStream? = try {
+        resolver.openOutputStream(uri, "wt")
+    } catch (e: IllegalArgumentException) {
+        resolver.openOutputStream(uri, "w")
+    } catch (e: java.io.FileNotFoundException) {
+        resolver.openOutputStream(uri, "w")
     }
 
     private fun childId(tree: Uri, parentId: String, name: String): String? = runCatching {

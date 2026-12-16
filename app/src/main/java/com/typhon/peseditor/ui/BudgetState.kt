@@ -38,6 +38,9 @@ import com.typhon.peseditor.save.SnapshotStore
 import com.typhon.peseditor.save.StaleOperationException
 import com.typhon.peseditor.save.StoragePlan
 import com.typhon.peseditor.save.modeLabelOf
+import com.typhon.peseditor.saf.MemorySafLocations
+import com.typhon.peseditor.saf.SafKeys
+import com.typhon.peseditor.saf.SafLocations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,7 +127,8 @@ class BudgetState(
     private val snapshots: SnapshotStore? = null,
     private val sessions: SessionStore? = null,
     private val exporter: MediaExport? = null,
-    private val availableBytes: () -> Long = { Long.MAX_VALUE }
+    private val availableBytes: () -> Long = { Long.MAX_VALUE },
+    private val safLocations: SafLocations = MemorySafLocations()
 ) {
     /** Serializes import, save, revert, restore and export. */
     private val coordinator = SessionCoordinator(sessions)
@@ -357,6 +361,12 @@ class BudgetState(
     var banner by mutableStateOf<String?>(null)
     var lastError by mutableStateOf<String?>(null)
     var lastExported by mutableStateOf<String?>(null)
+
+    /** Name and location of the last file read with the system picker. */
+    var lastImportName by mutableStateOf<String?>(null)
+        private set
+    var lastImportLocation by mutableStateOf<String?>(null)
+        private set
 
     /** The last file that was actually published, or null when none was written yet. */
     var lastExport by mutableStateOf<ExportSummary?>(null)
@@ -615,7 +625,12 @@ class BudgetState(
 
     // --------------------------------------------------------------- import
 
-    fun importFromUri(uri: Uri, name: String?) {
+    /** Called when the file picker is closed without a file. */
+    fun cancelImport() {
+        banner = "The import was cancelled. Nothing was changed."
+    }
+
+    fun importFromUri(uri: Uri, name: String?, locationLabel: String? = null) {
         val fileStore = store ?: run {
             lastError = "Session storage is not available. Nothing was imported."
             return
@@ -628,6 +643,9 @@ class BudgetState(
                 coordinator.execute(ticket) { generation ->
                     open(bytes, name ?: "save.zip", uri.toString(), generation, ticket)
                 }
+                lastImportName = name ?: "save.zip"
+                lastImportLocation = locationLabel
+                safLocations.remember(SafKeys.IMPORT_FILE, uri.toString(), locationLabel ?: name)
             } catch (e: StaleOperationException) {
                 lastError = "A newer action replaced this import. Nothing was changed."
             } catch (e: CancellationException) {
@@ -1112,7 +1130,7 @@ class BudgetState(
 
                     pendingExport = PendingDelivery(archive, expected)
                     exportPickerRequest += 1
-                    banner = "ZIP file ready. Choose the destination folder to save it."
+                    banner = "ZIP file ready. Choose the file name and destination to save it."
                 }
             } catch (e: StaleOperationException) {
                 lastError = "A newer action replaced this export. Nothing was exported."
@@ -1162,11 +1180,77 @@ class BudgetState(
     private var delivery: SafExport? = null
     private var collisionTree: Uri? = null
 
+    /** The suggested name shown by the system save dialog. */
+    val exportSuggestedName: String
+        get() = pendingExport?.file?.fileName ?: "PES_save.zip"
+
+    /** The URI of the last chosen export file, offered to the system picker as a hint. */
+    val lastExportFileUri: Uri?
+        get() = safLocations.uri(SafKeys.EXPORT_FILE)?.let { runCatching { Uri.parse(it) }.getOrNull() }
+
+    /**
+     * Writes the verified ZIP to the exact file the user named in ACTION_CREATE_DOCUMENT.
+     * The system picker resolves duplicate names; the file is still read back and checked.
+     */
+    fun deliverToDocument(uri: Uri, saf: SafExport) {
+        val pending = pendingExport
+        if (pending == null) {
+            lastError = "The export was lost. Press EXPORT SAVE again."
+            return
+        }
+        delivery = saf
+        busy = "Saving ${pending.file.fileName}..."
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    saf.writeDocument(uri, pending.file.fileName, pending.file.bytes) { stored ->
+                        ExportArchiveBuilder.verify(stored, pending.expected)
+                    }
+                }
+                when (result) {
+                    is DeliveryResult.Written -> {
+                        lastExport = ExportSummary(
+                            fileName = result.name,
+                            folder = result.folder,
+                            size = result.size,
+                            sha256 = result.sha256,
+                            uri = result.uri
+                        )
+                        lastExported = result.name
+                        lastDestination = result.folder
+                        lastDestinationUri = uri
+                        safLocations.remember(
+                            SafKeys.EXPORT_FILE, uri.toString(), "${result.folder}/${result.name}"
+                        )
+                        pendingExport = null
+                        banner = "ZIP file saved and verified."
+                        refreshStorage()
+                    }
+                    is DeliveryResult.Collision -> {
+                        lastError = "The system save dialog returned a name that already exists. Try a new name."
+                    }
+                    is DeliveryResult.Failed -> {
+                        pendingExport = null
+                        lastError = result.message
+                    }
+                }
+            } catch (e: CancellationException) {
+                banner = "The export was cancelled. No file was written."
+            } catch (e: Exception) {
+                lastError = "The export could not be written: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                busy = null
+            }
+        }
+    }
+
     /** The destination folder the user picked. A duplicate name asks before anything is written. */
     fun deliverTo(tree: Uri, saf: SafExport) {
         val pending = pendingExport ?: return
         delivery = saf
         lastDestinationUri = tree
+        lastDestination = saf.label(tree)
+        safLocations.remember(SafKeys.EXPORT_FILE, tree.toString(), lastDestination)
         val name = pending.file.fileName
         val existing = saf.freeName(tree, name)
         if (existing != null && existing != name) {
@@ -1230,8 +1314,9 @@ class BudgetState(
                             uri = result.uri
                         )
                         lastExported = result.name
+                        lastDestination = result.folder
                         pendingExport = null
-                        banner = "ZIP file ready"
+                        banner = "ZIP file saved and verified."
                         refreshStorage()
                     }
                     is DeliveryResult.Collision -> {

@@ -17,11 +17,13 @@ object Pes13Fixtures {
         league: String = "LIGA BBVA",
         date: String = "01/08/2012",
         manager: String = "Lhoucine",
-        clubValue: Long = 24_880_000_000L
+        clubValue: Long = 24_880_000_000L,
+        gp: Long = 2_126_300L
     ): ByteArray {
         val plain = blank(SIZE, "Master League 01", listOf(club, league, date, manager, "Master League"), 3)
         writeMoney(plain)
         Pes13Format.writeI64(plain, Pes13Format.CLUB_VALUE_ML, clubValue)
+        Pes13Format.writeU32(plain, Pes13Format.GP_OFFSET, gp)
         return seal(plain)
     }
 
@@ -29,12 +31,28 @@ object Pes13Fixtures {
         club: String = "LONDON FC",
         league: String = "English League",
         date: String = "01/08/2012",
-        player: String = "JUAN MATA"
+        player: String = "JUAN MATA",
+        gp: Long = 1_500_000L
     ): ByteArray {
         val plain = blank(SIZE, "Become a Legend 01", listOf(club, league, date, player, "Become a Legend"), 4)
         writeAbilities(plain, intArrayOf(85, 46, 76, 82, 81, 77, 86, 86, 83, 77, 81, 78, 81, 79, 78, 68, 70, 84, 86, 74, 50))
+        Pes13Format.writeU32(plain, Pes13Format.GP_OFFSET, gp)
         return seal(plain)
     }
+
+    /** A small save that holds the GP word, for fast GP-only checks. */
+    fun smallMasterLeague(gp: Long = 2_126_300L): ByteArray = seal(
+        blank(0x1C0000, "Master League 01", listOf("FC BARCELONA", "LIGA BBVA", "01/08/2012", "Lhoucine", "Master League"), 3).also {
+            Pes13Format.writeU32(it, Pes13Format.GP_OFFSET, gp)
+        }
+    )
+
+    /** A small Become a Legend save that holds the GP word, for fast GP-only checks. */
+    fun smallLegend(gp: Long = 1_500_000L): ByteArray = seal(
+        blank(0x1C0000, "Become a Legend 01", listOf("LONDON FC", "English League", "01/08/2012", "JUAN MATA", "Become a Legend"), 4).also {
+            Pes13Format.writeU32(it, Pes13Format.GP_OFFSET, gp)
+        }
+    )
 
     fun editData(): ByteArray = seal(
         blank(0x20000, "Edit Data", emptyList(), 1)
@@ -57,6 +75,13 @@ object Pes13Fixtures {
         Pes13TreeFile("Pro Evolution Soccer 2013/save/EDIT.bin", editData()),
         Pes13TreeFile("Pro Evolution Soccer 2013/save/OPTION.bin", option()),
         Pes13TreeFile("Pro Evolution Soccer 2013/settings.dat", byteArrayOf(0x01, 0x02, 0x03, 0x04))
+    )
+
+    fun smallFolder(): List<Pes13TreeFile> = listOf(
+        Pes13TreeFile("Pro Evolution Soccer 2013/save/ML01.bin", smallMasterLeague()),
+        Pes13TreeFile("Pro Evolution Soccer 2013/save/BL01.bin", smallLegend()),
+        Pes13TreeFile("Pro Evolution Soccer 2013/save/EDIT.bin", editData()),
+        Pes13TreeFile("Pro Evolution Soccer 2013/save/OPTION.bin", option())
     )
 
     private fun blank(size: Int, name: String, strings: List<String>, type: Int): ByteArray {

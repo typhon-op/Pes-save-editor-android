@@ -82,6 +82,14 @@ object Pes13Format {
     const val CLUB_VALUE_ML = 0x1B7904
     const val CLUB_VALUE_BL = 0x1B85CC
 
+    /**
+     * Candidate GP Points word, provided by the user: unsigned 32-bit LE at 0x1B85C4, no
+     * scaling, range 0 to 999,999,999. It is read and written independently in ML and BAL saves.
+     * Real private saves are not in the repository, so real-save confirmation is still pending.
+     */
+    const val GP_OFFSET = 0x1B85C4
+    const val MAX_GP = 999_999_999L
+
     val SAVE_PATTERN = Regex("^(ML|BL)\\d{2}\\.bin$", RegexOption.IGNORE_CASE)
 
     /** The kind a save file name promises, or null when the name is not a save name. */
@@ -201,5 +209,9 @@ object Pes13Format {
 
     fun writeI64(buffer: ByteArray, offset: Int, value: Long) {
         for (i in 0 until 8) buffer[offset + i] = ((value ushr (8 * i)) and 0xFF).toByte()
+    }
+
+    fun writeU32(buffer: ByteArray, offset: Int, value: Long) {
+        for (i in 0 until 4) buffer[offset + i] = ((value ushr (8 * i)) and 0xFF).toByte()
     }
 }

@@ -90,6 +90,8 @@ android {
             // The largest fixture is a 12 MB payload; 1.5 GB is ample and keeps the test JVM
             // inside the memory of a small build host (a 3 GB heap got the daemon OOM-killed).
             it.maxHeapSize = "1536m"
+            // Robolectric's file-backed ParcelFileDescriptor reaches java.io internals on JDK 17.
+            it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
         }
     }
 

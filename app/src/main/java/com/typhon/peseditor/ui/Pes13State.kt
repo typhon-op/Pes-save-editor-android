@@ -13,6 +13,7 @@ import com.typhon.peseditor.pes13.Pes13ExportResult
 import com.typhon.peseditor.pes13.Pes13FolderReader
 import com.typhon.peseditor.pes13.Pes13FolderWriter
 import com.typhon.peseditor.pes13.Pes13Format
+import com.typhon.peseditor.pes13.Pes13GpOp
 import com.typhon.peseditor.pes13.Pes13Kind
 import com.typhon.peseditor.pes13.Pes13Layout
 import com.typhon.peseditor.pes13.Pes13Save
@@ -24,6 +25,9 @@ import com.typhon.peseditor.save.Pes13Currency
 import com.typhon.peseditor.save.Pes13Record
 import com.typhon.peseditor.save.Pes13SessionStore
 import com.typhon.peseditor.save.Pes13UiState
+import com.typhon.peseditor.saf.MemorySafLocations
+import com.typhon.peseditor.saf.SafKeys
+import com.typhon.peseditor.saf.SafLocations
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +48,8 @@ data class Pes13CareerRow(
     val active: Boolean,
     val applied: Boolean,
     val draftPending: Boolean,
-    val error: String?
+    val error: String?,
+    val pendingSummary: String? = null
 )
 
 /**
@@ -61,7 +66,8 @@ class Pes13State(
     private val backupRoot: File,
     private val currencyStorage: CurrencyStorage = MemoryCurrencyStorage(),
     private val sessions: Pes13SessionStore? = null,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val safLocations: SafLocations = MemorySafLocations()
 ) {
     private val currencies = Pes13CurrencyBook(currencyStorage)
 
@@ -122,6 +128,10 @@ class Pes13State(
     var sourceLabel by mutableStateOf<String?>(null)
         private set
 
+    /** Name of the destination folder of the last export, when one ran. */
+    var exportDestination by mutableStateOf<String?>(null)
+        private set
+
     var busy by mutableStateOf<String?>(null)
         private set
 
@@ -152,6 +162,9 @@ class Pes13State(
     /** Club value drafts per career file. */
     private var clubDraftsByPath by mutableStateOf<Map<String, String>>(emptyMap())
 
+    /** GP Points drafts per career file. */
+    private var gpDraftsByPath by mutableStateOf<Map<String, String>>(emptyMap())
+
     /** Validation error per career file from the last SAVE CHANGES. */
     private var careerErrors by mutableStateOf<Map<String, String>>(emptyMap())
 
@@ -162,12 +175,30 @@ class Pes13State(
     val clubDraft: String
         get() = activePath?.let { clubDraftsByPath[it] } ?: ""
 
+    val gpDraft: String
+        get() = activePath?.let { gpDraftsByPath[it] } ?: ""
+
+    /** The GP value currently stored in the working copy of the active career. */
+    val activeGp: Long?
+        get() = activePath?.let { path ->
+            val save = layout?.saves?.get(path) ?: return@let null
+            session?.editsFor(path)?.gp ?: save.gp
+        }
+
+    val activeGpOriginal: Long?
+        get() = activePath?.let { layout?.saves?.get(it)?.gp }
+
+    /** True when the active career's GP differs from the imported value in the working copy. */
+    val activeGpApplied: Boolean
+        get() = activePath?.let { session?.isGpEdited(it) } == true
+
     val isLoaded: Boolean get() = session != null
     val hasChanges: Boolean get() = session?.hasChanges == true
 
     val draftsPending: Boolean
         get() = abilityDraftsByPath.values.any { it.isNotEmpty() } ||
-            clubDraftsByPath.values.any { it.isNotBlank() }
+            clubDraftsByPath.values.any { it.isNotBlank() } ||
+            gpDraftsByPath.values.any { it.isNotBlank() }
 
     val hasUnsaved: Boolean get() = hasChanges || draftsPending
 
@@ -185,7 +216,8 @@ class Pes13State(
     val activeDraftPending: Boolean
         get() = activePath?.let { path ->
             abilityDraftsByPath[path]?.isNotEmpty() == true ||
-                !clubDraftsByPath[path].isNullOrBlank()
+                !clubDraftsByPath[path].isNullOrBlank() ||
+                !gpDraftsByPath[path].isNullOrBlank()
         } == true
 
     val activeError: String? get() = activePath?.let { careerErrors[it] }
@@ -212,7 +244,8 @@ class Pes13State(
             val path = ref.dataPath
             val applied = session?.editsFor(path)?.isEmpty == false
             val draft = abilityDraftsByPath[path]?.isNotEmpty() == true ||
-                !clubDraftsByPath[path].isNullOrBlank()
+                !clubDraftsByPath[path].isNullOrBlank() ||
+                !gpDraftsByPath[path].isNullOrBlank()
             Pes13CareerRow(
                 path = path,
                 slot = ref.slot,
@@ -223,7 +256,8 @@ class Pes13State(
                 active = path == activePath,
                 applied = applied,
                 draftPending = draft,
-                error = careerErrors[path]
+                error = careerErrors[path],
+                pendingSummary = pendingSummaryFor(path)
             )
         }
     }
@@ -280,6 +314,57 @@ class Pes13State(
         lastError = null
     }
 
+    /** Human-readable summary of the pending drafts of one career, including GP. */
+    fun pendingSummaryFor(path: String): String? {
+        val save = layout?.saves?.get(path) ?: return null
+        val parts = ArrayList<String>()
+        val gp = gpDraftsByPath[path]?.trim().orEmpty()
+        if (gp.isNotEmpty()) {
+            parts.add("GP: ${save.gp ?: "?"} → $gp")
+        }
+        val club = clubDraftsByPath[path]?.trim().orEmpty()
+        if (club.isNotEmpty()) {
+            parts.add("Club value: $club")
+        }
+        val abilities = abilityDraftsByPath[path].orEmpty()
+        if (abilities.isNotEmpty()) {
+            parts.add("${abilities.size} ability draft(s)")
+        }
+        return parts.joinToString(" · ").ifEmpty { null }
+    }
+
+    /** Called when the system folder picker is cancelled. */
+    fun cancelFolderPick() {
+        banner = "Folder selection was cancelled. Nothing was changed."
+    }
+
+    /** A start folder URI saved from an earlier successful pick, when still granted. */
+    fun importFolderStartUri(): android.net.Uri? =
+        safLocations.uri(SafKeys.PES13_IMPORT_FOLDER)?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+
+    fun exportFolderStartUri(): android.net.Uri? =
+        safLocations.uri(SafKeys.PES13_EXPORT_FOLDER)?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+
+    /** Records the folder a successful import came from. */
+    fun rememberImportLocation(uri: String, label: String) {
+        safLocations.remember(SafKeys.PES13_IMPORT_FOLDER, uri, label)
+    }
+
+    /** Records the folder a successful export went to. */
+    fun rememberExportLocation(uri: String, label: String) {
+        exportDestination = label
+        safLocations.remember(SafKeys.PES13_EXPORT_FOLDER, uri, label)
+    }
+
+    fun cancelExport() {
+        banner = "The export was cancelled. No file was written."
+    }
+
+    /** Called when the system picker cannot give access to the requested folder. */
+    fun rejectFolderSelection(message: String) {
+        lastError = message
+    }
+
     // ------------------------------------------------------------------ import
 
     fun importFolder(reader: Pes13FolderReader) {
@@ -329,9 +414,11 @@ class Pes13State(
         this.activePath = rows.firstOrNull()?.dataPath
         this.abilityDraftsByPath = emptyMap()
         this.clubDraftsByPath = emptyMap()
+        this.gpDraftsByPath = emptyMap()
         this.careerErrors = emptyMap()
         this.exportResult = null
         this.exportNote = null
+        this.exportDestination = null
         this.reimportIssues = emptyList()
     }
 
@@ -429,13 +516,20 @@ class Pes13State(
             val save = layout.saves[path]
             text.isNotBlank() && save?.kind == Pes13Kind.MASTER_LEAGUE && save.clubValue != null
         }
+        val gps = state.gpDrafts.filter { (path, text) ->
+            val save = layout.saves[path]
+            text.isNotBlank() &&
+                (save?.kind == Pes13Kind.MASTER_LEAGUE || save?.kind == Pes13Kind.BECOME_A_LEGEND) &&
+                save?.gp != null
+        }
         return Pes13UiState(
             generation = state.generation,
             folderHash = state.folderHash,
             selection = selection,
             activePath = active,
             abilityDrafts = abilities,
-            clubDrafts = clubs
+            clubDrafts = clubs,
+            gpDrafts = gps
         )
     }
 
@@ -458,6 +552,7 @@ class Pes13State(
             ?: CareerCatalog.forPes13(layout).firstOrNull()?.dataPath
         this.abilityDraftsByPath = state?.abilityDrafts ?: emptyMap()
         this.clubDraftsByPath = state?.clubDrafts ?: emptyMap()
+        this.gpDraftsByPath = state?.gpDrafts ?: emptyMap()
         this.careerErrors = emptyMap()
         this.exportResult = null
         this.exportNote = null
@@ -485,7 +580,8 @@ class Pes13State(
             selection = selectedPaths.toList(),
             activePath = activePath,
             abilityDrafts = abilityDraftsByPath,
-            clubDrafts = clubDraftsByPath
+            clubDrafts = clubDraftsByPath,
+            gpDrafts = gpDraftsByPath
         )
     }
 
@@ -539,6 +635,19 @@ class Pes13State(
         scheduleStateSave()
     }
 
+    /** Drafts the GP value of the active career. The draft only; SAVE CHANGES applies it. */
+    fun draftGp(text: String) {
+        val path = activePath ?: return
+        val kept = text.trim().take(32)
+        gpDraftsByPath = if (kept.isBlank()) {
+            gpDraftsByPath - path
+        } else {
+            gpDraftsByPath + (path to kept)
+        }
+        if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
+        scheduleStateSave()
+    }
+
     /** Drafts the club value of the active Master League career. */
     fun draftClub(text: String) {
         val path = activePath ?: return
@@ -584,6 +693,7 @@ class Pes13State(
 
         val abilityOps = ArrayList<Pes13AbilityOp>()
         val clubOps = ArrayList<Pes13ClubOp>()
+        val gpOps = ArrayList<Pes13GpOp>()
         var anyDraft = false
 
         fun fail(path: String, displayName: String, reason: String) {
@@ -651,6 +761,20 @@ class Pes13State(
                 }
                 clubOps.add(Pes13ClubOp(path, stored))
             }
+            val gpText = gpDraftsByPath[path].orEmpty().trim()
+            if (gpText.isNotBlank()) {
+                anyDraft = true
+                if ((save.kind != Pes13Kind.MASTER_LEAGUE && save.kind != Pes13Kind.BECOME_A_LEGEND) || save.gp == null) {
+                    fail(path, ref.displayName, "This save has no recognised GP value word.")
+                    return
+                }
+                val value = gpText.toLongOrNull()
+                if (value == null || value < 0 || value > Pes13Format.MAX_GP) {
+                    fail(path, ref.displayName, "GP must be a whole number from 0 to ${Pes13Format.MAX_GP}.")
+                    return
+                }
+                if (value != (save.gp ?: -1L)) gpOps.add(Pes13GpOp(path, value))
+            }
         }
         if (!anyDraft) {
             lastError = "Enter a different value in at least one selected career before you save."
@@ -664,7 +788,7 @@ class Pes13State(
             try {
                 val result = withContext(ioDispatcher) {
                     persistLock.withLock {
-                        val issue = session.applyBatch(abilityOps, clubOps)
+                        val issue = session.applyBatch(abilityOps, clubOps, gpOps)
                         if (issue != null) {
                             session.restore(before)
                             return@withLock SaveResult(
@@ -701,6 +825,7 @@ class Pes13State(
                     for (ref in selectedRows) {
                         abilityDraftsByPath = abilityDraftsByPath - ref.dataPath
                         clubDraftsByPath = clubDraftsByPath - ref.dataPath
+                        gpDraftsByPath = gpDraftsByPath - ref.dataPath
                     }
                     val changedCareers = selectedRows.count { ref ->
                         session.editsFor(ref.dataPath).isEmpty.not()
@@ -851,6 +976,7 @@ class Pes13State(
     fun undoCareerDrafts(path: String) {
         abilityDraftsByPath = abilityDraftsByPath - path
         clubDraftsByPath = clubDraftsByPath - path
+        gpDraftsByPath = gpDraftsByPath - path
         if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
         banner = "Drafts dropped for that career. Applied changes stay in memory."
         scheduleStateSave()
@@ -870,6 +996,7 @@ class Pes13State(
             onSuccess = {
                 abilityDraftsByPath = abilityDraftsByPath - path
                 clubDraftsByPath = clubDraftsByPath - path
+                gpDraftsByPath = gpDraftsByPath - path
                 if (careerErrors.containsKey(path)) careerErrors = careerErrors - path
             }
         )
@@ -889,6 +1016,7 @@ class Pes13State(
             onSuccess = {
                 abilityDraftsByPath = emptyMap()
                 clubDraftsByPath = emptyMap()
+                gpDraftsByPath = emptyMap()
                 careerErrors = emptyMap()
                 exportResult = null
                 exportNote = null
@@ -940,9 +1068,10 @@ class Pes13State(
             if (reimported != null) {
                 reimportIssues = session.verifyReimport(reimported)
             }
+            exportDestination = writer.label
             exportNote = buildString {
                 append(result.detail)
-                append(". Written to the folder you picked, inside \"$label\".")
+                append(". Written to \"${writer.label}\", inside \"$label\".")
                 if (reimportIssues.isEmpty()) append(" Re-import check passed.")
             }
             banner = if (result.ok && reimportIssues.isEmpty()) {
@@ -978,5 +1107,6 @@ class Pes13State(
 
     internal fun draftsPendingCountForTest(): Int =
         abilityDraftsByPath.values.count { it.isNotEmpty() } +
-            clubDraftsByPath.values.count { it.isNotBlank() }
+            clubDraftsByPath.values.count { it.isNotBlank() } +
+            gpDraftsByPath.values.count { it.isNotBlank() }
 }

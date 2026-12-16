@@ -58,6 +58,7 @@ import com.typhon.peseditor.R
 import com.typhon.peseditor.save.Currency
 import com.typhon.peseditor.save.MlBudget
 import com.typhon.peseditor.save.PesGame
+import com.typhon.peseditor.saf.SafSupport
 
 /**
  * The whole app on one screen, in the night-match style: a stadium backdrop, a compact matchday
@@ -417,10 +418,34 @@ private fun MatchdayHeader(
                 if (folder) onExportFolder else onExport,
                 modifier = Modifier.weight(1f),
                 accent = pal.accent,
-                enabled = if (folder) pes13.canExport else state.canExport,
+                                    enabled = if (folder) pes13.canExport else state.canExport,
                 icon = FootballIcon.EXPORT
             )
         }
+        if (!folder) {
+            state.lastImportName?.let { name ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Last imported: $name" + (state.lastImportLocation?.let { " from $it" } ?: ""),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = pal.textMuted
+                )
+            }
+            state.lastDestination?.let { destination ->
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Last export destination: $destination",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = pal.textMuted
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            SafSupport.ANDROID_DATA_NOTICE,
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
         Spacer(Modifier.height(6.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),

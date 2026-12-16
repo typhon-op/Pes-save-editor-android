@@ -9,9 +9,11 @@ package com.typhon.peseditor.pes13
 data class Pes13Edits(
     val abilities: Map<Int, Int> = emptyMap(),
     val money: Map<Int, Long> = emptyMap(),
-    val clubValue: Long? = null
+    val clubValue: Long? = null,
+    val gp: Long? = null
 ) {
-    val isEmpty: Boolean get() = abilities.isEmpty() && money.isEmpty() && clubValue == null
+    val isEmpty: Boolean
+        get() = abilities.isEmpty() && money.isEmpty() && clubValue == null && gp == null
 
     fun withAbility(index: Int, value: Int): Pes13Edits =
         copy(abilities = abilities + (index to value))
@@ -20,6 +22,8 @@ data class Pes13Edits(
         copy(money = money + (record to stored))
 
     fun withClubValue(value: Long): Pes13Edits = copy(clubValue = value)
+
+    fun withGp(value: Long): Pes13Edits = copy(gp = value)
 }
 
 /** The player ability block of a Become a Legend save, with every copy of it. */
@@ -69,6 +73,8 @@ class Pes13Save private constructor(
     val moneyTable: Pes13MoneyTable?,
     /** The stored club value word, for a Master League save only. */
     val clubValue: Long?,
+    /** The GP Points word at 0x1B85C4 for a Master League or Become a Legend save. */
+    val gp: Long?,
     val notes: List<String>
 ) {
     val kind: Pes13Kind get() = header.kind
@@ -86,7 +92,7 @@ class Pes13Save private constructor(
     val hasMoney: Boolean get() = (moneyTable?.count ?: 0) > 0
 
     /** True when this save offers nothing to edit but is still importable/exportable. */
-    val editable: Boolean get() = abilityBlock != null || hasMoney || clubValue != null
+    val editable: Boolean get() = abilityBlock != null || hasMoney || clubValue != null || gp != null
 
     /**
      * Seals the edited save. Only the intended bytes of the authorized fields change; the
@@ -121,6 +127,13 @@ class Pes13Save private constructor(
         if (club != null && clubValue != null) {
             val at = if (kind == Pes13Kind.MASTER_LEAGUE) Pes13Format.CLUB_VALUE_ML else Pes13Format.CLUB_VALUE_BL
             if (at + 8 <= work.size) Pes13Format.writeI64(work, at, club)
+        }
+        val gp = edits.gp
+        if (gp != null && this.gp != null &&
+            (kind == Pes13Kind.MASTER_LEAGUE || kind == Pes13Kind.BECOME_A_LEGEND) &&
+            Pes13Format.GP_OFFSET + 4 <= work.size
+        ) {
+            Pes13Format.writeU32(work, Pes13Format.GP_OFFSET, gp)
         }
         // The body changed (or may have changed): refresh its internal CRC-32 before sealing.
         Pes13Crypt.updateBodyCrc32(work)
@@ -164,6 +177,9 @@ class Pes13Save private constructor(
         if (edits.clubValue != null && clubValue != null) {
             val at = if (kind == Pes13Kind.MASTER_LEAGUE) Pes13Format.CLUB_VALUE_ML else Pes13Format.CLUB_VALUE_BL
             if (at + 8 <= plain.size) ranges.add(at until (at + 8))
+        }
+        if (edits.gp != null && gp != null) {
+            ranges.add(Pes13Format.GP_OFFSET until (Pes13Format.GP_OFFSET + 4))
         }
         return ranges
     }
@@ -225,6 +241,12 @@ class Pes13Save private constructor(
                 issues.add("The club value reads back as ${reread.clubValue}, expected $club.")
             }
         }
+        val gp = edits.gp
+        if (gp != null) {
+            if (reread.gp != gp) {
+                issues.add("The GP value reads back as ${reread.gp}, expected $gp.")
+            }
+        }
 
         // Compare the plaintext byte by byte against the expected result.
         val expected = expectedPlain(edits)
@@ -250,7 +272,7 @@ class Pes13Save private constructor(
         }
         if (stray > 0) issues.add("$stray byte(s) changed outside the edited fields.")
 
-        val fields = edits.abilities.size + edits.money.size + (if (club != null) 1 else 0)
+        val fields = edits.abilities.size + edits.money.size + (if (club != null) 1 else 0) + (if (gp != null) 1 else 0)
         return Pes13Verification(
             ok = issues.isEmpty(),
             issues = issues,
@@ -308,7 +330,22 @@ class Pes13Save private constructor(
                 value
             } else null
 
-            return Pes13Save(fileName, plain, header, ability, money, club, notes)
+            val gp = if (header.kind == Pes13Kind.MASTER_LEAGUE || header.kind == Pes13Kind.BECOME_A_LEGEND) {
+                if (Pes13Format.GP_OFFSET + 4 <= plain.size) {
+                    val raw = Pes13Format.readU32(plain, Pes13Format.GP_OFFSET)
+                    val value = raw.takeIf { it in 0..Pes13Format.MAX_GP }
+                    notes.add(
+                        if (value == null) {
+                            "The GP word at 0x%X is out of range, so it is not offered".format(Pes13Format.GP_OFFSET)
+                        } else {
+                            "GP Points: unsigned 32-bit LE at 0x%X = %d".format(Pes13Format.GP_OFFSET, value)
+                        }
+                    )
+                    value
+                } else null
+            } else null
+
+            return Pes13Save(fileName, plain, header, ability, money, club, gp, notes)
         }
 
         /** Any positive 64-bit value above this is refused as implausible for a club value. */

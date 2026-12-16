@@ -17,6 +17,8 @@ interface Pes13FolderReader {
 
 /** A folder the editor can write, preserving relative paths. */
 interface Pes13FolderWriter {
+    /** Display name of the destination folder, when known. */
+    val label: String get() = "the folder you picked"
     fun writeAll(files: Map<String, ByteArray>)
 }
 
@@ -247,7 +249,7 @@ data class Pes13Undo(
     val index: Int,
     val oldValue: Long
 ) {
-    enum class Field { ABILITY, MONEY, CLUB }
+    enum class Field { ABILITY, MONEY, CLUB, GP }
 }
 
 /** One ability change of a batch, validated before any edit is applied. */
@@ -255,6 +257,9 @@ data class Pes13AbilityOp(val path: String, val index: Int, val value: Int)
 
 /** One club value change of a batch, validated before any edit is applied. */
 data class Pes13ClubOp(val path: String, val stored: Long)
+
+/** One GP Points change of a batch, validated before any edit is applied. */
+data class Pes13GpOp(val path: String, val value: Long)
 
 /** A copy of the applied edits and the undo stack, enough to roll back a failed batch. */
 class Pes13SessionState(
@@ -316,7 +321,8 @@ class Pes13Session(val layout: Pes13Layout) {
 
     val changedValueCount: Int
         get() = applied.values.sumOf {
-            it.abilities.size + it.money.size + (if (it.clubValue != null) 1 else 0)
+            it.abilities.size + it.money.size + (if (it.clubValue != null) 1 else 0) +
+                (if (it.gp != null) 1 else 0)
         }
 
     fun editsFor(path: String): Pes13Edits = applied[path] ?: Pes13Edits()
@@ -371,15 +377,33 @@ class Pes13Session(val layout: Pes13Layout) {
         return null
     }
 
+    fun setGp(path: String, value: Long): String? {
+        val save = layout.saves[path] ?: return "That file is not an editable PES 2013 save."
+        val original = save.gp ?: return "This save has no recognised GP value word."
+        if (save.kind != Pes13Kind.MASTER_LEAGUE && save.kind != Pes13Kind.BECOME_A_LEGEND) {
+            return "GP can be edited in Master League and Become a Legend saves only."
+        }
+        if (value < 0 || value > Pes13Format.MAX_GP) {
+            return "GP must be 0 to ${Pes13Format.MAX_GP}."
+        }
+        val current = editsFor(path)
+        val old = current.gp ?: original
+        if (old == value) return null
+        applied[path] = current.withGp(value)
+        undoStack.add(Pes13Undo("GP Points", path, Pes13Undo.Field.GP, 0, old))
+        return null
+    }
+
     /**
-     * Applies a batch of ability and club value edits as one step.
+     * Applies a batch of ability, club value and GP edits as one step.
      *
      * Every operation is validated first, then applied to a captured snapshot. If anything still
      * fails, the snapshot is restored, so no partial batch is ever left in [applied].
      */
     fun applyBatch(
         abilityOps: List<Pes13AbilityOp>,
-        clubOps: List<Pes13ClubOp>
+        clubOps: List<Pes13ClubOp>,
+        gpOps: List<Pes13GpOp> = emptyList()
     ): String? {
         for (op in abilityOps) {
             val save = layout.saves[op.path] ?: return "That file is not an editable PES 2013 save."
@@ -401,6 +425,15 @@ class Pes13Session(val layout: Pes13Layout) {
                 return "The club value must be 0 to ${Pes13Save.MAX_CLUB_VALUE}."
             }
         }
+        for (op in gpOps) {
+            val save = layout.saves[op.path] ?: return "That file is not an editable PES 2013 save."
+            if ((save.kind != Pes13Kind.MASTER_LEAGUE && save.kind != Pes13Kind.BECOME_A_LEGEND) || save.gp == null) {
+                return "This save has no recognised GP value word."
+            }
+            if (op.value < 0 || op.value > Pes13Format.MAX_GP) {
+                return "GP must be 0 to ${Pes13Format.MAX_GP}."
+            }
+        }
         val before = snapshot()
         for (op in abilityOps) {
             val issue = setAbility(op.path, op.index, op.value)
@@ -411,6 +444,13 @@ class Pes13Session(val layout: Pes13Layout) {
         }
         for (op in clubOps) {
             val issue = setClubValue(op.path, op.stored)
+            if (issue != null) {
+                restore(before)
+                return issue
+            }
+        }
+        for (op in gpOps) {
+            val issue = setGp(op.path, op.value)
             if (issue != null) {
                 restore(before)
                 return issue
@@ -453,6 +493,11 @@ class Pes13Session(val layout: Pes13Layout) {
                     val original = save.clubValue ?: return false
                     if (step.oldValue < 0 || step.oldValue > Pes13Save.MAX_CLUB_VALUE) return false
                     cur.copy(clubValue = if (original == step.oldValue) null else step.oldValue)
+                }
+                Pes13Undo.Field.GP -> {
+                    val original = save.gp ?: return false
+                    if (step.oldValue < 0 || step.oldValue > Pes13Format.MAX_GP) return false
+                    cur.copy(gp = if (original == step.oldValue) null else step.oldValue)
                 }
             }
             if (next.isEmpty) sim.remove(step.path) else sim[step.path] = next
@@ -501,6 +546,10 @@ class Pes13Session(val layout: Pes13Layout) {
                 val original = layout.saves[step.path]?.clubValue
                 current.copy(clubValue = if (original == step.oldValue) null else step.oldValue)
             }
+            Pes13Undo.Field.GP -> {
+                val original = layout.saves[step.path]?.gp
+                current.copy(gp = if (original == step.oldValue) null else step.oldValue)
+            }
         }
         if (next.isEmpty) applied.remove(step.path) else applied[step.path] = next
     }
@@ -518,6 +567,8 @@ class Pes13Session(val layout: Pes13Layout) {
         editsFor(path).money.containsKey(record)
 
     fun isClubEdited(path: String): Boolean = editsFor(path).clubValue != null
+
+    fun isGpEdited(path: String): Boolean = editsFor(path).gp != null
 
     // ------------------------------------------------------------------ export
 
@@ -607,6 +658,9 @@ class Pes13Session(val layout: Pes13Layout) {
             }
             edit.clubValue?.let { expected ->
                 if (save.clubValue != expected) issues.add("The club value reads ${save.clubValue}, expected $expected.")
+            }
+            edit.gp?.let { expected ->
+                if (save.gp != expected) issues.add("The GP value reads ${save.gp}, expected $expected.")
             }
         }
         val unknown = reimported.originals.keys - layout.originals.keys

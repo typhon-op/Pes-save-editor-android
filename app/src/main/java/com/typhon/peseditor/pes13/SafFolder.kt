@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import com.typhon.peseditor.core.Hashing
+import com.typhon.peseditor.saf.SafSupport
 
 /**
  * A folder chosen with Android's Storage Access Framework, read and written as a tree.
@@ -23,7 +24,12 @@ class SafFolder(
     private val resolver get() = context.contentResolver
 
     override fun readAll(subPath: String): List<Pes13TreeFile> {
-        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        SafSupport.restrictedTreeReason(treeUri)?.let { throw Pes13Exception(it) }
+        val rootId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (e: Exception) {
+            throw Pes13Exception(SafSupport.failureMessage("The selected folder could not be read", e))
+        }
         val out = ArrayList<Pes13TreeFile>()
         val startId = if (subPath.isEmpty()) rootId else findDirId(rootId, subPath) ?: return out
         walk(startId, subPath, 0, out)
@@ -48,9 +54,16 @@ class SafFolder(
                 walk(child.id, path, depth + 1, out)
             } else {
                 val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, child.id)
-                val bytes = runCatching {
+                val bytes = try {
                     resolver.openInputStream(uri)?.use { it.readBytes() }
-                }.getOrNull() ?: throw Pes13Exception("Could not read ${child.name} from the selected folder.")
+                } catch (e: SecurityException) {
+                    throw Pes13Exception(
+                        "Access to the selected folder was revoked before ${child.name} could be read. " +
+                            "Pick the folder again."
+                    )
+                } catch (e: Exception) {
+                    throw Pes13Exception(SafSupport.failureMessage("Could not read ${child.name}", e))
+                } ?: throw Pes13Exception("Could not read ${child.name} from the selected folder.")
                 out.add(Pes13TreeFile(path, bytes))
             }
         }
@@ -61,18 +74,27 @@ class SafFolder(
     private fun children(documentId: String): List<Child> {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
         val out = ArrayList<Child>()
-        resolver.query(
-            uri,
-            arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE),
-            null, null, null
-        )?.use { cursor ->
+        val cursor = try {
+            resolver.query(
+                uri,
+                arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE),
+                null, null, null
+            )
+        } catch (e: SecurityException) {
+            throw Pes13Exception(
+                "Access to the selected folder was denied or revoked. Pick the folder again."
+            )
+        } catch (e: Exception) {
+            throw Pes13Exception(SafSupport.failureMessage("The selected folder could not be listed", e))
+        }
+        cursor?.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getString(0) ?: continue
                 val name = cursor.getString(1) ?: continue
                 val mime = cursor.getString(2)
                 out.add(Child(id, name, mime == Document.MIME_TYPE_DIR))
             }
-        }
+        } ?: throw Pes13Exception("The selected folder could not be listed by its provider.")
         return out
     }
 
@@ -81,7 +103,12 @@ class SafFolder(
      * name gets that file replaced through its document, so no duplicate is created.
      */
     override fun writeAll(files: Map<String, ByteArray>) {
-        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        SafSupport.restrictedTreeReason(treeUri)?.let { throw Pes13Exception(it) }
+        val rootId = try {
+            DocumentsContract.getTreeDocumentId(treeUri)
+        } catch (e: Exception) {
+            throw Pes13Exception(SafSupport.failureMessage("The destination folder could not be opened", e))
+        }
         val dirIds = HashMap<String, String>()
         dirIds[""] = rootId
         for ((path, bytes) in files) {
@@ -99,8 +126,21 @@ class SafFolder(
         val existing = children(parent).firstOrNull { it.name == name && it.isDir }
         val id = existing?.id ?: run {
             val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parent)
-            val created = DocumentsContract.createDocument(resolver, parentUri, Document.MIME_TYPE_DIR, name)
-                ?: throw Pes13Exception("Could not create the folder $name at the destination.")
+            val created = try {
+                DocumentsContract.createDocument(resolver, parentUri, Document.MIME_TYPE_DIR, name)
+            } catch (e: SecurityException) {
+                throw Pes13Exception(
+                    "Access to the destination folder was denied or revoked. Pick the folder again."
+                )
+            } catch (e: UnsupportedOperationException) {
+                throw Pes13Exception(
+                    "The provider does not support creating the folder $name at the destination."
+                )
+            } catch (e: Exception) {
+                throw Pes13Exception(SafSupport.failureMessage("Could not create the folder $name", e))
+            } ?: throw Pes13Exception(
+                "The provider does not support creating the folder $name at the destination."
+            )
             DocumentsContract.getDocumentId(created)
         }
         cache[path] = id
@@ -109,21 +149,53 @@ class SafFolder(
 
     private fun writeFile(parentId: String, name: String, bytes: ByteArray) {
         val existing = children(parentId).firstOrNull { it.name == name && !it.isDir }
-        if (existing != null) {
-            val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existing.id)
-            resolver.openOutputStream(uri, "wt")?.use { stream ->
-                stream.write(bytes)
-                stream.flush()
-            } ?: throw Pes13Exception("Could not write $name at the destination.")
-            return
+        val target = if (existing != null) {
+            DocumentsContract.buildDocumentUriUsingTree(treeUri, existing.id)
+        } else {
+            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+            try {
+                DocumentsContract.createDocument(resolver, parentUri, "application/octet-stream", name)
+            } catch (e: SecurityException) {
+                throw Pes13Exception(
+                    "Access to the destination folder was denied or revoked before $name could be created."
+                )
+            } catch (e: UnsupportedOperationException) {
+                throw Pes13Exception("The provider does not support creating $name at the destination.")
+            } catch (e: Exception) {
+                throw Pes13Exception(SafSupport.failureMessage("Could not create $name", e))
+            } ?: throw Pes13Exception(
+                "The provider does not support creating $name at the destination."
+            )
         }
-        val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
-        val created = DocumentsContract.createDocument(resolver, parentUri, "application/octet-stream", name)
-            ?: throw Pes13Exception("Could not create $name at the destination.")
-        resolver.openOutputStream(created, "wt")?.use { stream ->
-            stream.write(bytes)
-            stream.flush()
-        } ?: throw Pes13Exception("Could not write $name at the destination.")
+        // No rename, delete or seek is assumed: write the stream and let the caller read it back.
+        val stream = try {
+            openForWrite(target)
+        } catch (e: SecurityException) {
+            throw Pes13Exception("Access to the destination was denied or revoked before writing $name.")
+        } catch (e: Exception) {
+            throw Pes13Exception(SafSupport.failureMessage("Could not open $name for writing", e))
+        } ?: throw Pes13Exception(
+            "The provider does not support writing $name at the destination."
+        )
+        try {
+            stream.use { out ->
+                out.write(bytes)
+                out.flush()
+            }
+        } catch (e: Exception) {
+            throw Pes13Exception(SafSupport.failureMessage("Could not write $name", e))
+        }
+    }
+
+    /** Tries truncate mode first, then plain write mode for providers that reject "wt". */
+    private fun openForWrite(uri: Uri): java.io.OutputStream? {
+        return try {
+            resolver.openOutputStream(uri, "wt")
+        } catch (e: IllegalArgumentException) {
+            resolver.openOutputStream(uri, "w")
+        } catch (e: java.io.FileNotFoundException) {
+            resolver.openOutputStream(uri, "w")
+        }
     }
 
     /** SHA-256 of the folder as it stands in the tree, or null when a file cannot be read. */

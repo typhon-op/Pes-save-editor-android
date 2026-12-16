@@ -38,6 +38,8 @@ import com.typhon.peseditor.pes13.Pes13Attributes
 import com.typhon.peseditor.pes13.Pes13Format
 import com.typhon.peseditor.pes13.Pes13Kind
 import com.typhon.peseditor.pes13.Pes13Layout
+import com.typhon.peseditor.pes13.Pes13Save
+import com.typhon.peseditor.saf.SafSupport
 import com.typhon.peseditor.save.Pes13Currency
 
 /**
@@ -119,6 +121,20 @@ private fun FolderCard(
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
         )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            SafSupport.ANDROID_DATA_NOTICE,
+            style = MaterialTheme.typography.labelSmall,
+            color = pal.textFaint
+        )
+        state.exportDestination?.let { destination ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Last export destination: $destination",
+                style = MaterialTheme.typography.labelSmall,
+                color = pal.textMuted
+            )
+        }
         Spacer(Modifier.height(8.dp))
         Text(
             if (state.sourceLabel != null) {
@@ -253,6 +269,8 @@ private fun MasterLeagueCard(state: Pes13State) {
     GlassPanel(Modifier.fillMaxWidth(), accent = pal.accent, glow = state.hasChanges) {
         SectionHeader("Master League", save.header.summary(), pal.accent, icon = FootballIcon.PITCH)
         Spacer(Modifier.height(8.dp))
+        GpSection(state, save, pal.accent)
+        Spacer(Modifier.height(10.dp))
 
         val club = save.clubValue
         // The word is a stored unit value; one game value is 100 stored units.
@@ -331,6 +349,8 @@ private fun LegendCard(state: Pes13State) {
             pal.accentAlt, icon = FootballIcon.TRANSFER
         )
         Spacer(Modifier.height(6.dp))
+        GpSection(state, save, pal.accentAlt)
+        Spacer(Modifier.height(10.dp))
         val block = save.abilityBlock
         if (block == null) {
             Text(
@@ -379,6 +399,92 @@ private fun LegendCard(state: Pes13State) {
     }
 }
 
+/**
+ * GP Points editor for one active career. Master League and Became a Legend use their own save
+ * files and their own drafts, so a change in one mode never touches the other mode.
+ */
+@Composable
+private fun GpSection(state: Pes13State, save: Pes13Save, accent: Color) {
+    val pal = LocalPalette.current
+    val path = state.activePath ?: return
+    val original = save.gp
+    val current = state.activeGp
+    Text(
+        "GP POINTS",
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = pal.textMuted
+    )
+    Spacer(Modifier.height(4.dp))
+    if (original == null || current == null) {
+        Text(
+            "The GP field at 0x%X is not valid in this save, so it is not offered."
+                .format(Pes13Format.GP_OFFSET),
+            style = MaterialTheme.typography.bodySmall,
+            color = pal.textMuted
+        )
+        return
+    }
+    val draft = state.gpDraft.trim()
+    val parsed = draft.toLongOrNull()
+    val validDraft = draft.isEmpty() || (parsed != null && parsed in 0..Pes13Format.MAX_GP)
+    Text(
+        "Original GP: ${number(original)} · Current GP: ${number(current)}",
+        style = MaterialTheme.typography.bodySmall,
+        color = pal.text
+    )
+    Spacer(Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        P13Input(
+            label = "New GP (0 to ${number(Pes13Format.MAX_GP)})",
+            value = state.gpDraft,
+            enabled = state.isLoaded && state.busy == null,
+            accent = accent,
+            modifier = Modifier.weight(1f),
+            onChange = state::draftGp
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        when {
+            draft.isEmpty() && current != original -> "Modified in the working copy: ${number(current)} (original ${number(original)})."
+            draft.isEmpty() -> "Unchanged."
+            !validDraft -> "Invalid GP: enter a whole number from 0 to ${number(Pes13Format.MAX_GP)}."
+            parsed == current -> "Draft matches the working copy. Not modified."
+            else -> "Modified: ${number(current)} → ${number(parsed!!)} (not applied yet)."
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = if (!validDraft) pal.accentAlt else pal.textMuted
+    )
+    Spacer(Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ActionButton(
+            "APPLY GP",
+            { state.saveChanges() },
+            accent = accent,
+            compact = true,
+            filled = true,
+            enabled = state.isLoaded && state.busy == null,
+            icon = FootballIcon.SAVE
+        )
+        ActionButton(
+            "UNDO GP",
+            {
+                if (state.activeDraftPending) state.undoCareerDrafts(path) else state.undoCareerLast(path)
+            },
+            accent = pal.textMuted,
+            compact = true,
+            enabled = state.activeDraftPending || state.canUndo
+        )
+        ActionButton(
+            "REVERT GP",
+            { state.revertCareer(path) },
+            accent = pal.textMuted,
+            compact = true,
+            enabled = state.activeGpApplied || state.activeDraftPending
+        )
+    }
+}
+
 @Composable
 private fun ExportCard13(state: Pes13State) {
     val pal = LocalPalette.current
@@ -397,6 +503,13 @@ private fun ExportCard13(state: Pes13State) {
             style = MaterialTheme.typography.bodySmall,
             color = pal.text
         )
+        state.exportDestination?.let { destination ->
+            Text(
+                "Destination: $destination",
+                style = MaterialTheme.typography.bodySmall,
+                color = pal.textMuted
+            )
+        }
         Text(
             "Folder SHA-256: ${result?.folderSha256 ?: "—"}",
             style = MaterialTheme.typography.labelSmall,

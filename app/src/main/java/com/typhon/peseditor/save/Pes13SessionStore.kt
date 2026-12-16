@@ -5,6 +5,7 @@ import com.typhon.peseditor.pes13.Pes13Attributes
 import com.typhon.peseditor.pes13.Pes13Detect
 import com.typhon.peseditor.pes13.Pes13Edits
 import com.typhon.peseditor.pes13.Pes13Exception
+import com.typhon.peseditor.pes13.Pes13Format
 import com.typhon.peseditor.pes13.Pes13Layout
 import com.typhon.peseditor.pes13.Pes13MoneyTable
 import com.typhon.peseditor.pes13.Pes13Save
@@ -44,7 +45,8 @@ data class Pes13UiState(
     val selection: List<String>,
     val activePath: String?,
     val abilityDrafts: Map<String, Map<Int, String>>,
-    val clubDrafts: Map<String, String>
+    val clubDrafts: Map<String, String>,
+    val gpDrafts: Map<String, String> = emptyMap()
 )
 
 /**
@@ -608,6 +610,12 @@ class Pes13SessionStore(
                 return "The club value in $path is out of range."
             }
         }
+        edit.gp?.let { value ->
+            if (save.gp == null) return "The save $path has no recognised GP value word."
+            if (value < 0 || value > Pes13Format.MAX_GP) {
+                return "The GP value in $path is out of range."
+            }
+        }
         return null
     }
 
@@ -651,7 +659,8 @@ class Pes13SessionStore(
     private fun normalize(state: Pes13UiState): Pes13UiState = state.copy(
         selection = state.selection.distinct(),
         abilityDrafts = state.abilityDrafts.filterValues { it.isNotEmpty() },
-        clubDrafts = state.clubDrafts.filterValues { it.isNotBlank() }
+        clubDrafts = state.clubDrafts.filterValues { it.isNotBlank() },
+        gpDrafts = state.gpDrafts.filterValues { it.isNotBlank() }
     )
 
     // --------------------------------------------------------------- internals
@@ -702,6 +711,7 @@ class Pes13SessionStore(
                 esc(edit.money.entries.joinToString(";") { "${it.key}:${it.value}" })
             ).append('"')
             append(",\"${p}club\":").append(edit.clubValue?.toString() ?: "null")
+            append(",\"${p}gp\":").append(edit.gp?.toString() ?: "null")
         }
         append(",\"workingCount\":").append(r.working.size)
         for ((i, w) in r.working.withIndex()) {
@@ -749,7 +759,9 @@ class Pes13SessionStore(
             val money = parseMoney(map[p + "money"] ?: return null) ?: return null
             val clubRaw = map[p + "club"]
             val club = if (clubRaw == null) null else clubRaw.toLongOrNull() ?: return null
-            val edit = Pes13Edits(abilities, money, club)
+            val gpRaw = map[p + "gp"]
+            val gp = if (gpRaw == null) null else gpRaw.toLongOrNull() ?: return null
+            val edit = Pes13Edits(abilities, money, club, gp)
             if (edit.isEmpty) return null
             edits[path] = edit
         }
@@ -851,6 +863,12 @@ class Pes13SessionStore(
             append(",\"clubDraft.$i.path\":\"").append(esc(c.key)).append('"')
             append(",\"clubDraft.$i.value\":\"").append(esc(c.value)).append('"')
         }
+        val gps = norm.gpDrafts.entries.toList()
+        append(",\"gpDraftCount\":").append(gps.size)
+        for ((i, g) in gps.withIndex()) {
+            append(",\"gpDraft.$i.path\":\"").append(esc(g.key)).append('"')
+            append(",\"gpDraft.$i.value\":\"").append(esc(g.value)).append('"')
+        }
         append('}')
     }
 
@@ -890,7 +908,16 @@ class Pes13SessionStore(
             if (value.length > 32) return null
             clubs[path] = value
         }
-        return Pes13UiState(generation, folderHash, selection, activePath, ability, clubs)
+        val gpCount = map["gpDraftCount"]?.toIntOrNull() ?: 0
+        if (gpCount < 0 || gpCount > MAX_ENTRIES) return null
+        val gps = LinkedHashMap<String, String>()
+        for (i in 0 until gpCount) {
+            val path = map["gpDraft.$i.path"] ?: return null
+            val value = map["gpDraft.$i.value"] ?: return null
+            if (value.length > 32) return null
+            gps[path] = value
+        }
+        return Pes13UiState(generation, folderHash, selection, activePath, ability, clubs, gps)
     }
 
     private fun readFlat(file: File): Map<String, String?>? {

@@ -428,6 +428,16 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                         filled = row.active
                     )
                 }
+                row.pendingSummary?.let { summary ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Pending: $summary",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = pal.textMuted,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 row.error?.let { message ->
                     Spacer(Modifier.height(4.dp))
                     Text(message, style = MaterialTheme.typography.labelSmall, color = pal.accentAlt)

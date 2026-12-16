@@ -3,7 +3,6 @@ package com.typhon.peseditor
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,6 +23,10 @@ import com.typhon.peseditor.export.MediaExport
 import com.typhon.peseditor.export.MediaStoreGateway
 import com.typhon.peseditor.export.SafExport
 import com.typhon.peseditor.pes13.SafFolder
+import com.typhon.peseditor.saf.PersistResult
+import com.typhon.peseditor.saf.PrefSafLocations
+import com.typhon.peseditor.saf.SafKeys
+import com.typhon.peseditor.saf.SafSupport
 import com.typhon.peseditor.save.Pes13SessionStore
 import com.typhon.peseditor.save.SaveStore
 import com.typhon.peseditor.save.SessionStore
@@ -58,6 +61,7 @@ class MainActivity : ComponentActivity() {
             journal = journal,
             appPackage = applicationContext.packageName
         )
+        val safLocations = PrefSafLocations(applicationContext)
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -70,7 +74,8 @@ class MainActivity : ComponentActivity() {
                     snapshots = snapshots,
                     sessions = sessions,
                     exporter = exporter,
-                    availableBytes = { store.usableBytes() }
+                    availableBytes = { store.usableBytes() },
+                    safLocations = safLocations
                 )
             }
             val pes13 = remember {
@@ -80,7 +85,8 @@ class MainActivity : ComponentActivity() {
                     backupRoot = File(pes13Root, "backups"),
                     // PES 2013 keeps its own currency key, apart from the other two games.
                     currencyStorage = CurrencyStore(applicationContext),
-                    sessions = Pes13SessionStore(pes13Root, File(pes13Root, "backups"))
+                    sessions = Pes13SessionStore(pes13Root, File(pes13Root, "backups")),
+                    safLocations = safLocations
                 )
             }
             // The selected game survives a rotation. PES 2017/2018 share the native workspace;
@@ -88,21 +94,21 @@ class MainActivity : ComponentActivity() {
             var selectedGame by rememberSaveable { mutableStateOf(AppGame.PES2018.name) }
             val appGame = runCatching { AppGame.valueOf(selectedGame) }.getOrDefault(AppGame.PES2018)
             val context = LocalContext.current
+            val safExport = remember { SafExport(context) }
 
-            fun takeFolderPermission(uri: Uri) {
-                runCatching {
-                    contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    )
+            fun keepFolderAccess(uri: Uri): Boolean {
+                val result = SafSupport.takePersistable(contentResolver, uri, write = true)
+                if (result == PersistResult.DENIED) {
+                    state.lastError = "Access to that folder was denied. Pick a folder the app may use."
+                    pes13.lastError = "Access to that folder was denied. Pick a folder the app may use."
+                    return false
                 }
+                // The current pick is still usable when a provider cannot persist the grant.
+                return true
             }
 
-            fun folderLabel(uri: Uri): String {
-                val id = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
-                val name = id.substringAfterLast(':').substringAfterLast('/')
-                return name.ifBlank { "KONAMI" }
-            }
+            fun folderLabel(uri: Uri): String =
+                safExport.label(uri).ifBlank { "KONAMI" }
 
             LaunchedEffect(Unit) {
                 state.restoreSession()
@@ -122,49 +128,78 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Import uses ACTION_OPEN_DOCUMENT. A persisted read grant lets a later session read
+            // the last choice without asking for broad storage permission.
             val importLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
-                if (uri != null) state.importFromUri(uri, queryDisplayName(uri))
+                if (uri == null) {
+                    state.cancelImport()
+                } else {
+                    SafSupport.takePersistable(contentResolver, uri, write = false)
+                    state.importFromUri(
+                        uri, SafSupport.displayName(contentResolver, uri),
+                        SafSupport.locationLabel(uri)
+                    )
+                }
             }
 
-            // PES 2013 uses a folder picker for both directions. The imported folder is only
-            // read; the export writes a new folder tree at the destination the user picks.
+            fun folderImporter(uri: Uri): SafFolder = SafFolder(context, uri, folderLabel(uri))
+
+            // PES 2013 import uses ACTION_OPEN_DOCUMENT_TREE. Android 11+ blocks Android/data and
+            // Android/obb in the picker; a blocked tree is detected and never opened directly.
             val folderImport = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocumentTree()
             ) { uri: Uri? ->
-                if (uri != null) {
-                    takeFolderPermission(uri)
-                    pes13.importFolder(SafFolder(context, uri, folderLabel(uri)))
+                if (uri == null) {
+                    pes13.cancelFolderPick()
+                } else {
+                    val blocked = SafSupport.restrictedTreeReason(uri)
+                    if (blocked != null) {
+                        pes13.rejectFolderSelection(blocked)
+                    } else if (keepFolderAccess(uri)) {
+                        val label = folderLabel(uri)
+                        pes13.rememberImportLocation(uri.toString(), label)
+                        pes13.importFolder(folderImporter(uri))
+                    }
                 }
             }
 
+            // PES 2013 export writes a folder tree with ACTION_OPEN_DOCUMENT_TREE, because the
+            // game needs several files and folders. Each file is read back and checked.
             val folderExport = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocumentTree()
             ) { uri: Uri? ->
-                if (uri != null) {
-                    takeFolderPermission(uri)
-                    val folder = SafFolder(context, uri, folderLabel(uri))
-                    pes13.exportFolder(folder, folder)
+                if (uri == null) {
+                    pes13.cancelExport()
+                } else {
+                    val blocked = SafSupport.restrictedTreeReason(uri)
+                    if (blocked != null) {
+                        pes13.rejectFolderSelection(blocked)
+                    } else if (keepFolderAccess(uri)) {
+                        val label = folderLabel(uri)
+                        pes13.rememberExportLocation(uri.toString(), label)
+                        val folder = SafFolder(context, uri, label)
+                        pes13.exportFolder(folder, folder)
+                    }
                 }
             }
 
-            // PES 2017/2018 export: the user picks the destination folder with the SAF picker.
-            // The ZIP is already built and verified when this picker opens.
-            val safExport = remember { SafExport(context) }
+            // PES 2017/2018 export uses ACTION_CREATE_DOCUMENT so the user names one ZIP file.
+            // The ZIP is already built and verified when this dialog opens.
             val destinationPicker = rememberLauncherForActivityResult(
-                ActivityResultContracts.OpenDocumentTree()
+                ActivityResultContracts.CreateDocument("application/zip")
             ) { uri: Uri? ->
                 if (uri == null) {
                     state.cancelDelivery()
                 } else {
-                    takeFolderPermission(uri)
-                    state.deliverTo(uri, safExport)
+                    SafSupport.takePersistable(contentResolver, uri, write = true)
+                    state.deliverToDocument(uri, safExport)
                 }
             }
             LaunchedEffect(state.exportPickerRequest) {
                 if (state.exportPickerRequest > 0) {
-                    destinationPicker.launch(state.lastDestinationUri)
+                    destinationPicker.launch(state.exportSuggestedName)
                 }
             }
 
@@ -218,8 +253,8 @@ class MainActivity : ComponentActivity() {
                     )
                 },
                 onExport = { state.exportToDownloads() },
-                onImportFolder = { folderImport.launch(null) },
-                onExportFolder = { folderExport.launch(null) },
+                onImportFolder = { folderImport.launch(pes13.importFolderStartUri()) },
+                onExportFolder = { folderExport.launch(pes13.exportFolderStartUri()) },
                 onShareExport = shareExport,
                 onOpenExport = openExport,
                 onGithub = { openUrl(UpdateChecker.REPO_URL) },
