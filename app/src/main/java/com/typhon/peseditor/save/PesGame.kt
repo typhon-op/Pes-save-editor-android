@@ -19,7 +19,7 @@ enum class PesGame(val label: String, val markers: Set<Int>) {
         fun forMarker(marker: Int): PesGame? = entries.firstOrNull { marker in it.markers }
 
         /** The game of the save that [pkg] belongs to, or null when the header is unknown. */
-        fun of(pkg: NativePackage): PesGame? = pkg.save.header.pesGame
+        fun of(pkg: NativePackage): PesGame? = pkg.header.pesGame
 
         /**
          * Null when [pkg] may be edited under [selected], or the message to show instead.

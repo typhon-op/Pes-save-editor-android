@@ -11,6 +11,7 @@ package com.typhon.peseditor.ui
  */
 object QuickFill {
 
+    const val THOUSAND = 1_000L
     const val MILLION = 1_000_000L
     const val TEN_MILLION = 10 * MILLION
     const val HUNDRED_MILLION = 100 * MILLION
@@ -18,8 +19,10 @@ object QuickFill {
     /** One chip: [amount] is added to the draft; null means "the verified maximum". */
     data class Chip(val label: String, val amount: Long?)
 
-    /** The three chips, in the order the screen shows them. */
+    /** The chips, in the order the screen shows them. */
     val chips: List<Chip> = listOf(
+        Chip("+1K", THOUSAND),
+        Chip("+1M", MILLION),
         Chip("+10M", TEN_MILLION),
         Chip("+100M", HUNDRED_MILLION),
         Chip("MAX", null)

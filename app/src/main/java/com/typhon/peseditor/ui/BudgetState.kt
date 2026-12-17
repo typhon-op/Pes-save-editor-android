@@ -99,6 +99,9 @@ class CareerState internal constructor(
     internal val transferUndo = ArrayDeque<Long>()
     internal val salaryUndo = ArrayDeque<Long>()
 
+    /** Previous applied focus-points values, newest last, for independent Undo. */
+    internal val focusUndo = ArrayDeque<Int>()
+
     val applied: Boolean get() = working != null
 
     internal fun publishApplied(payload: ByteArray?, values: MlBudget.Values?, focus: Int?) {
@@ -113,6 +116,13 @@ class CareerState internal constructor(
         working = payload
         appliedValues = values
         if (transfer) transferError = null else salaryError = null
+    }
+
+    /** Publishes a focus-points value without touching any budget state. */
+    internal fun publishFocusField(payload: ByteArray, focus: Int) {
+        working = payload
+        appliedFocus = focus
+        error = null
     }
 
 }
@@ -931,6 +941,208 @@ class BudgetState(
         cs.focusDraft = value.toString()
     }
 
+    /** Maximum focus points value of the active game. */
+    val canUndoFocus: Boolean get() = activeBal?.let { it.focusUndo.isNotEmpty() } == true
+
+    /** True when the applied focus points differ from the imported value. */
+    val focusRevertable: Boolean
+        get() = activeBal?.let { cs ->
+            val original = cs.originalFocus ?: return@let false
+            (cs.appliedFocus ?: original) != original
+        } == true
+
+    /** Sets the focus draft to the verified maximum. The draft is not applied yet. */
+    fun maxFocusDraft() {
+        val cs = activeBal ?: return
+        cs.focusDraft = focusMax.toString()
+        cs.error = null
+    }
+
+    /** Validates and applies only the focus points draft of the active Become a Legend career. */
+    fun applyFocusPoints() {
+        if (busy != null) return
+        val cs = activeBal ?: run {
+            lastError = "Select a Become a Legend career first."
+            return
+        }
+        val fmt = focusFor(cs)
+        val start = cs.originalFocus ?: run {
+            cs.error = "The focus points block was not recognised in this save, so nothing can be written."
+            lastError = "${careerName(cs)}: ${cs.error}"
+            return
+        }
+        val base = cs.appliedFocus ?: start
+        cs.error = null
+        val draft = draftFocusOf(cs)
+        if (draft == null) {
+            cs.error = "Enter focus points between 0 and ${fmt.max}."
+            lastError = "${careerName(cs)}: ${cs.error}"
+            return
+        }
+        if (draft == base) {
+            cs.error = "Enter a different focus points value before you apply."
+            lastError = "${careerName(cs)}: ${cs.error}"
+            return
+        }
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.write(payload, draft)) {
+            cs.error = "The focus points block was not recognised, so nothing was written."
+            lastError = "${careerName(cs)}: ${cs.error}"
+            return
+        }
+        val check = fmt.read(payload)
+        if (check == null || check.focusPoints != draft) {
+            cs.error = "The edited focus points did not read back. Nothing was changed."
+            lastError = "${careerName(cs)}: ${cs.error}"
+            return
+        }
+        val stray = strayBytes(payload, source, allowedFocusRanges(fmt))
+        if (stray > 0) {
+            cs.error = "$stray byte(s) outside the focus points fields changed. Nothing was changed."
+            lastError = "${careerName(cs)}: ${cs.error}"
+            return
+        }
+        commitFocusField(
+            cs = cs,
+            payload = payload,
+            focus = draft,
+            previous = base,
+            undoAdd = base,
+            undoPop = false,
+            success = "Focus points applied for ${careerName(cs)} · press EXPORT SAVE"
+        )
+    }
+
+    /** Restores the previous applied focus points value. */
+    fun undoFocusPoints() {
+        if (busy != null) return
+        val cs = activeBal ?: return
+        val previous = cs.focusUndo.lastOrNull() ?: run {
+            banner = "Nothing to undo for the focus points."
+            return
+        }
+        val start = cs.originalFocus ?: return
+        val fmt = focusFor(cs)
+        val base = cs.appliedFocus ?: start
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.write(payload, previous)) return
+        val check = fmt.read(payload) ?: return
+        if (check.focusPoints != previous) return
+        commitFocusField(
+            cs = cs,
+            payload = payload,
+            focus = previous,
+            previous = base,
+            undoAdd = null,
+            undoPop = true,
+            success = "Focus points undone for ${careerName(cs)}"
+        )
+    }
+
+    /** Restores the imported focus points value. */
+    fun revertFocusPoints() {
+        if (busy != null) return
+        val cs = activeBal ?: return
+        val original = cs.originalFocus ?: return
+        val base = cs.appliedFocus ?: original
+        if (base == original) {
+            banner = "The focus points already hold their imported value."
+            return
+        }
+        val fmt = focusFor(cs)
+        val source = cs.working ?: cs.pkg.bytes
+        val payload = source.copyOf()
+        if (!fmt.write(payload, original)) return
+        val check = fmt.read(payload) ?: return
+        if (check.focusPoints != original) return
+        commitFocusField(
+            cs = cs,
+            payload = payload,
+            focus = original,
+            previous = base,
+            undoAdd = base,
+            undoPop = false,
+            success = "Focus points restored to their imported value for ${careerName(cs)}"
+        )
+    }
+
+    /** Commits one focus-points change through the generation transaction. */
+    private fun commitFocusField(
+        cs: CareerState,
+        payload: ByteArray,
+        focus: Int,
+        previous: Int,
+        undoAdd: Int?,
+        undoPop: Boolean,
+        success: String
+    ) {
+        val store = sessions
+        val snapshot = snapshotId
+        if (store == null || snapshot == null) {
+            cs.error = "Session storage is not available. Nothing was applied."
+            lastError = cs.error
+            return
+        }
+        val ticket = coordinator.ticket("apply-focus")
+        busy = "Applying focus points"
+        val working = HashMap<String, ByteArray>()
+        for (career in careers) {
+            val bytes = if (career.id == cs.id) payload else career.working
+            if (bytes != null) working[career.id] = bytes
+        }
+        val records = sessionCareers(careers, mapOf(cs.id to Edit(payload, null, focus)))
+        scope.launch {
+            try {
+                coordinator.execute(ticket) { generation ->
+                    fun publish() {
+                        if (undoAdd != null) cs.focusUndo.addLast(undoAdd)
+                        if (undoPop) cs.focusUndo.removeLastOrNull()
+                        cs.publishFocusField(payload, focus)
+                        cs.focusDraft = focus.toString()
+                    }
+                    val record = SessionStore.Session(
+                        sourceSha256 = snapshot,
+                        sourceSize = sourceBytesSize,
+                        sourceName = sourceName ?: "save.zip",
+                        sourceUri = sourceUri,
+                        archive = backup?.archive == true,
+                        packagePath = "",
+                        payloadSize = 0L,
+                        transfer = 0L,
+                        salaryCap = 0L,
+                        workingSha256 = null,
+                        applied = false,
+                        updatedAt = System.currentTimeMillis(),
+                        careers = records
+                    )
+                    coordinator.commitSection {
+                        val outcome = withContext(Dispatchers.IO) {
+                            store.commitBatch(generation, record, working)
+                        }
+                        publish()
+                        banner = when (outcome) {
+                            is SessionStore.Outcome.Committed -> success
+                            is SessionStore.Outcome.Unconfirmed ->
+                                "$success, but the storage did not confirm the commit. " +
+                                    "It will be checked at the next start."
+                        }
+                    }
+                }
+            } catch (e: StaleOperationException) {
+                lastError = "A newer action replaced this change. Nothing was applied."
+            } catch (e: CancellationException) {
+                banner = "The change was cancelled before it was committed. Nothing was applied."
+            } catch (e: Exception) {
+                lastError = "The focus points were not applied: " +
+                    "${e.message ?: "The session could not be stored."} Nothing was changed."
+            } finally {
+                busy = null
+            }
+        }
+    }
+
     private fun selectedDraftsDirty(): Boolean =
         careers.any { it.selected && pendingSummary(it) != null }
 
@@ -1048,7 +1260,7 @@ class BudgetState(
         scope.launch {
             busy = "Importing save..."
             try {
-                val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                val bytes = withContext(Dispatchers.IO) { store?.readFileBytes(file) ?: file.readBytes() }
                 coordinator.execute(ticket) { generation ->
                     open(bytes, file.name, null, generation, ticket)
                 }
@@ -1065,7 +1277,7 @@ class BudgetState(
     }
 
     private fun makeCareer(ref: CareerRef, pkg: NativePackage, backup: NativeBackup): CareerState {
-        val g = pkg.save.header.pesGame ?: game
+        val g = pkg.header.pesGame ?: game
         val ml = if (ref.mode == NativeSaveType.MASTER_LEAGUE) MlBudget.forGame(g).read(pkg.bytes) else null
         val fixed = if (ref.mode == NativeSaveType.BECOME_A_LEGEND) BalFocus.forGame(g).read(pkg.bytes) else null
         return CareerState(
@@ -1109,10 +1321,10 @@ class BudgetState(
             !it.backupCopy && (it.saveType == NativeSaveType.MASTER_LEAGUE ||
                 it.saveType == NativeSaveType.BECOME_A_LEGEND)
         }
-        val wrongGame = careerPackages.firstOrNull { it.save.header.pesGame != game }
+        val wrongGame = careerPackages.firstOrNull { it.header.pesGame != game }
         if (wrongGame != null) {
-            val actual = wrongGame.save.header.pesGame
-            val other = careerPackages.any { it.save.header.pesGame == game }
+            val actual = wrongGame.header.pesGame
+            val other = careerPackages.any { it.header.pesGame == game }
             lastError = if (actual != null && other) {
                 "This archive holds careers of more than one game (${game.label} and ${actual.label}). " +
                     "Import one game's backup at a time. Nothing was loaded."
@@ -1419,6 +1631,12 @@ class BudgetState(
                             }
                             p.cs.transferError = null
                             p.cs.salaryError = null
+                            if (p.values == null && p.focus != null) {
+                                val beforeFocus = p.cs.appliedFocus ?: p.cs.originalFocus
+                                if (beforeFocus != null && p.focus != beforeFocus) {
+                                    p.cs.focusUndo.addLast(beforeFocus)
+                                }
+                            }
                             p.cs.publishApplied(p.payload, p.values, p.focus)
                             // Put the drafts back to the values just applied. A repeated Save
                             // Changes then sees no draft and cannot apply the same edit twice.
@@ -1531,7 +1749,15 @@ class BudgetState(
             try {
                 coordinator.execute(ticket) {
                     if (snapshotStore != null && id != null) {
-                        withContext(Dispatchers.IO) { snapshotStore.bytes(id, sourceBytesSize) }
+                        val snapshotStatus = withContext(Dispatchers.IO) {
+                            snapshotStore.verify(id, sourceBytesSize)
+                        }
+                        if (snapshotStatus != SnapshotStore.Status.OK) {
+                            lastError = "Export stage 'building save' failed: the stored original is " +
+                                (if (snapshotStatus == SnapshotStore.Status.MISSING) "missing" else "damaged") +
+                                ". Import the save again."
+                            return@execute
+                        }
                     }
                     val rebuilt = withContext(Dispatchers.Default) {
                         if (source.archive) source.rebuild(replacements) else replacements.values.first()
@@ -1655,9 +1881,14 @@ class BudgetState(
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    saf.writeDocument(uri, pending.file.fileName, pending.file.bytes) { stored ->
-                        ExportArchiveBuilder.verify(stored, pending.expected)
-                    }
+                    saf.writeDocument(
+                        uri,
+                        pending.file.fileName,
+                        pending.file.bytes,
+                        verifyStoredStream = { input ->
+                            ExportArchiveBuilder.verifyStream(input, pending.expected)
+                        }
+                    )
                 }
                 when (result) {
                     is DeliveryResult.Written -> {
@@ -1752,9 +1983,15 @@ class BudgetState(
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    saf.write(tree, name, pending.file.bytes, overwrite) { stored ->
-                        ExportArchiveBuilder.verify(stored, pending.expected)
-                    }
+                    saf.write(
+                        tree,
+                        name,
+                        pending.file.bytes,
+                        overwrite,
+                        verifyStoredStream = { input ->
+                            ExportArchiveBuilder.verifyStream(input, pending.expected)
+                        }
+                    )
                 }
                 when (result) {
                     is DeliveryResult.Written -> {
@@ -1835,9 +2072,9 @@ class BudgetState(
         val targetGame = session.careers.firstOrNull()?.let { record ->
             PesGame.entries.firstOrNull { it.name == record.game }
         } ?: session.packagePath.takeIf { it.isNotBlank() }?.let {
-            restoredBackup.packageFor(it)?.save?.header?.pesGame
+            restoredBackup.packageFor(it)?.header?.pesGame
         } ?: session.focusPackagePath?.takeIf { it.isNotBlank() }?.let {
-            restoredBackup.packageFor(it)?.save?.header?.pesGame
+            restoredBackup.packageFor(it)?.header?.pesGame
         }
         if (targetGame != null) {
             game = targetGame
@@ -2051,7 +2288,7 @@ class BudgetState(
                         game = cs.game,
                         saveType = cs.pkg.saveType,
                         dataPath = cs.pkg.dataPath,
-                        original = cs.pkg.bytes,
+                        originalLoader = { cs.pkg.bytes },
                         allowed = allowedBudgetRanges(fmt),
                         budget = fmt,
                         expectedBudget = expected
@@ -2065,7 +2302,7 @@ class BudgetState(
                         game = cs.game,
                         saveType = cs.pkg.saveType,
                         dataPath = cs.pkg.dataPath,
-                        original = cs.pkg.bytes,
+                        originalLoader = { cs.pkg.bytes },
                         allowed = allowedFocusRanges(fmt),
                         focus = fmt,
                         expectedFocus = expected
@@ -2122,6 +2359,7 @@ class BudgetState(
                                     cs.salaryError = null
                                 } else {
                                     cs.focusDraft = cs.originalFocus?.toString().orEmpty()
+                                    cs.focusUndo.clear()
                                 }
                             }
                         }
@@ -2297,7 +2535,7 @@ class BudgetState(
             game = cs.game.name,
             mode = cs.mode.name,
             packagePath = cs.pkg.dataPath,
-            payloadSize = (working ?: cs.pkg.bytes).size.toLong(),
+            payloadSize = (working?.size ?: cs.pkg.payloadSize).toLong(),
             originalTransfer = cs.originalValues?.transfer ?: 0L,
             originalSalaryCap = cs.originalValues?.salaryCap ?: 0L,
             originalFocus = cs.originalFocus,
@@ -2321,7 +2559,7 @@ class BudgetState(
             game = cs.game.name,
             mode = cs.mode.name,
             packagePath = cs.pkg.dataPath,
-            payloadSize = (working ?: cs.pkg.bytes).size.toLong(),
+            payloadSize = (working?.size ?: cs.pkg.payloadSize).toLong(),
             originalTransfer = cs.originalValues?.transfer ?: 0L,
             originalSalaryCap = cs.originalValues?.salaryCap ?: 0L,
             originalFocus = cs.originalFocus,

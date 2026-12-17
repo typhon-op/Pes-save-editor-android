@@ -92,7 +92,7 @@ private fun FolderCard(state: Pes13State) {
             icon = FootballIcon.FOLDER
         )
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "Use Import folder and Export folder above. Typhon works on a copy and never " +
                 "overwrites your original files. The exported folder must be copied back to " +
                 "Documents/KONAMI so the game finds it.",
@@ -101,14 +101,14 @@ private fun FolderCard(state: Pes13State) {
         )
         state.exportDestination?.let { destination ->
             Spacer(Modifier.height(4.dp))
-            Text(
+            LText(
                 "Last export destination: $destination",
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textMuted
             )
         }
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             if (state.sourceLabel != null) {
                 "Loaded: ${state.sourceLabel}" + (state.layout?.let { " · " + it.summary() } ?: "")
             } else {
@@ -120,7 +120,7 @@ private fun FolderCard(state: Pes13State) {
             overflow = TextOverflow.Ellipsis
         )
         state.backupText?.let {
-            Text(it, style = MaterialTheme.typography.labelSmall, color = pal.textFaint)
+            LText(it, style = MaterialTheme.typography.labelSmall, color = pal.textFaint)
         }
     }
 }
@@ -141,13 +141,13 @@ private fun CurrencyCard13(state: Pes13State) {
             icon = FootballIcon.WAGE
         )
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "Currency: ${state.currencyLabel}",
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             color = pal.text
         )
         Spacer(Modifier.height(2.dp))
-        Text(
+        LText(
             if (state.currencyKnown) {
                 "${state.currency.multiplierLabel} of the Euro value · ${state.currencySourceLabel}"
             } else {
@@ -168,7 +168,7 @@ private fun CurrencyCard13(state: Pes13State) {
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(
+        LText(
             "Your choice is saved for PES 2013 and used next time.",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
@@ -187,14 +187,14 @@ private fun FilesCard(layout: Pes13Layout?) {
             for (row in rows) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(
+                        LText(
                             row.path,
                             style = MaterialTheme.typography.labelSmall,
                             color = pal.text,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
+                        LText(
                             "${row.size} bytes",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                             color = pal.textFaint,
@@ -202,7 +202,7 @@ private fun FilesCard(layout: Pes13Layout?) {
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text(
+                    LText(
                         (row.kind?.label ?: "Kept") + " · " + row.status,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                         color = if (row.kind != null) pal.accent else pal.textMuted
@@ -230,7 +230,7 @@ private fun MasterLeagueCard(state: Pes13State) {
         GlassPanel(Modifier.fillMaxWidth(), accent = pal.textMuted, glow = false) {
             SectionHeader("Master League", "Select a Master League career", pal.textMuted, icon = FootballIcon.PITCH)
             Spacer(Modifier.height(6.dp))
-            Text(
+            LText(
                 "Import a KONAMI folder that holds ML01.bin or ML02.bin, then select the career " +
                     "in the Career Manager.",
                 style = MaterialTheme.typography.bodySmall,
@@ -249,20 +249,20 @@ private fun MasterLeagueCard(state: Pes13State) {
         // The word is a stored unit value; one game value is 100 stored units.
         val clubReference = club?.takeIf { it % Pes13Format.MONEY_SCALE == 0L }
             ?.div(Pes13Format.MONEY_SCALE)
-        Text(
+        LText(
             "CLUB VALUE",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = pal.textMuted
         )
         Spacer(Modifier.height(4.dp))
         if (club == null) {
-            Text(
+            LText(
                 "The club value is not readable in this save, so it is not offered.",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.textMuted
             )
         } else {
-            Text(
+            LText(
                 "In the game: ${shownText(state, clubReference)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.text
@@ -276,19 +276,26 @@ private fun MasterLeagueCard(state: Pes13State) {
                         "New club value (Euro value)"
                     },
                     value = state.clubDraft,
-                    enabled = state.isLoaded,
+                    enabled = false,
                     accent = pal.accent,
                     modifier = Modifier.weight(1f),
                     fieldModifier = Modifier.testTag("p13_club_value_input"),
-                    onChange = state::draftClub
+                    onChange = {}
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton("+1K", { state.addToClub(1_000L) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_1k"))
+                ActionButton("+1M", { state.addToClub(1_000_000L) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_1m"))
+                ActionButton("+10M", { state.addToClub(10_000_000L) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_10m"))
+                ActionButton("MAX", { state.addToClub(null) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_max"))
+            }
             Spacer(Modifier.height(4.dp))
-            Text(
+            LText(
                 if (state.currencyKnown) {
-                    "Enter the club value you want in the game."
+                    "Use the buttons to change the club value."
                 } else {
-                    "Unknown currency: enter the Euro value the game shows."
+                    "Unknown currency: the club value is the Euro value."
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textFaint
@@ -341,7 +348,7 @@ private fun LegendCard(state: Pes13State) {
                 pal.textMuted, icon = FootballIcon.TRANSFER
             )
             Spacer(Modifier.height(6.dp))
-            Text(
+            LText(
                 "Import a KONAMI folder that holds BL01.bin or BL02.bin, then select the career " +
                     "in the Career Manager.",
                 style = MaterialTheme.typography.bodySmall,
@@ -360,7 +367,7 @@ private fun LegendCard(state: Pes13State) {
         Spacer(Modifier.height(10.dp))
         val block = save.abilityBlock
         if (block == null) {
-            Text(
+            LText(
                 "The player block at 0x%X does not have the verified shape in this save, " +
                     "so no ability is offered.".format(Pes13Format.ABILITY_BASE),
                 style = MaterialTheme.typography.bodySmall,
@@ -368,7 +375,7 @@ private fun LegendCard(state: Pes13State) {
             )
             return@GlassPanel
         }
-        Text(
+        LText(
             "Set the player's values. Range 1 to 99.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
@@ -377,7 +384,7 @@ private fun LegendCard(state: Pes13State) {
         Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
             for ((ability, value) in save.abilities()) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
+                    LText(
                         ability.name,
                         style = MaterialTheme.typography.bodySmall,
                         color = pal.text,
@@ -385,7 +392,7 @@ private fun LegendCard(state: Pes13State) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
+                    LText(
                         number(value.toLong()),
                         style = MaterialTheme.typography.bodySmall,
                         color = pal.textMuted,
@@ -394,11 +401,12 @@ private fun LegendCard(state: Pes13State) {
                     P13Input(
                         label = "",
                         value = state.abilityDrafts[ability.index] ?: "",
-                        enabled = state.isLoaded,
+                        enabled = false,
                         accent = pal.accentAlt,
-                        modifier = Modifier.width(80.dp),
+                        modifier = Modifier.width(72.dp),
                         placeholder = value.toString(),
-                        onChange = { state.draftAbility(ability.index, it) }
+                        fieldModifier = Modifier.testTag("p13_ability_${ability.index}"),
+                        onChange = {}
                     )
                     Spacer(Modifier.width(4.dp))
                     ActionButton(
@@ -407,6 +415,15 @@ private fun LegendCard(state: Pes13State) {
                         accent = pal.accentAlt,
                         compact = true,
                         enabled = state.isLoaded && state.busy == null
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    ActionButton(
+                        "MAX",
+                        { state.maxAbility(ability.index) },
+                        accent = pal.accentAlt,
+                        compact = true,
+                        enabled = state.isLoaded && state.busy == null,
+                        modifier = Modifier.testTag("p13_ability_max_${ability.index}")
                     )
                 }
             }
@@ -450,20 +467,21 @@ private fun LegendCard(state: Pes13State) {
  * GP Points editor for one active career. Master League and Became a Legend use their own save
  * files and their own drafts, so a change in one mode never touches the other mode.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GpSection(state: Pes13State, save: Pes13Save, accent: Color) {
     val pal = LocalPalette.current
     val path = state.activePath ?: return
     val original = save.gp
     val current = state.activeGp
-    Text(
+    LText(
         "GP POINTS",
         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
         color = pal.textMuted
     )
     Spacer(Modifier.height(4.dp))
     if (original == null || current == null) {
-        Text(
+        LText(
             "The GP field at 0x%X is not valid in this save, so it is not offered."
                 .format(Pes13Format.GP_OFFSET),
             style = MaterialTheme.typography.bodySmall,
@@ -474,7 +492,7 @@ private fun GpSection(state: Pes13State, save: Pes13Save, accent: Color) {
     val draft = state.gpDraft.trim()
     val parsed = draft.toLongOrNull()
     val validDraft = draft.isEmpty() || (parsed != null && parsed in 0..Pes13Format.MAX_GP)
-    Text(
+    LText(
         "Original GP: ${number(original)} · Current GP: ${number(current)}",
         style = MaterialTheme.typography.bodySmall,
         color = pal.text
@@ -484,14 +502,22 @@ private fun GpSection(state: Pes13State, save: Pes13Save, accent: Color) {
         P13Input(
             label = "New GP (0 to ${number(Pes13Format.MAX_GP)})",
             value = state.gpDraft,
-            enabled = state.isLoaded && state.busy == null,
+            enabled = false,
             accent = accent,
             modifier = Modifier.weight(1f),
-            onChange = state::draftGp
+            fieldModifier = Modifier.testTag("p13_gp_input"),
+            onChange = {}
         )
     }
+    Spacer(Modifier.height(6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ActionButton("+1K", { state.addToGp(1_000L) }, accent = accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_gp_1k"))
+        ActionButton("+1M", { state.addToGp(1_000_000L) }, accent = accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_gp_1m"))
+        ActionButton("+10M", { state.addToGp(10_000_000L) }, accent = accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_gp_10m"))
+        ActionButton("MAX", { state.addToGp(null) }, accent = accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_gp_max"))
+    }
     Spacer(Modifier.height(4.dp))
-    Text(
+    LText(
         when {
             draft.isEmpty() && current != original -> "Modified in the working copy: ${number(current)} (original ${number(original)})."
             draft.isEmpty() -> "Unchanged."
@@ -544,33 +570,33 @@ private fun ExportCard13(state: Pes13State) {
             icon = FootballIcon.EXPORT
         )
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "Files: ${result?.files ?: 0} · changed: ${result?.changedFiles ?: 0} · " +
                 "bytes: ${result?.bytes ?: 0}",
             style = MaterialTheme.typography.bodySmall,
             color = pal.text
         )
         state.exportDestination?.let { destination ->
-            Text(
+            LText(
                 "Destination: $destination",
                 style = MaterialTheme.typography.bodySmall,
                 color = pal.textMuted
             )
         }
-        Text(
+        LText(
             "Folder SHA-256: ${result?.folderSha256 ?: "—"}",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
-        Text(
+        LText(
             "Re-import check: " + if (state.reimportIssues.isEmpty()) "passed" else "${state.reimportIssues.size} problem(s)",
             style = MaterialTheme.typography.bodySmall,
             color = if (state.reimportIssues.isEmpty()) pal.accent else pal.textMuted
         )
         for (issue in (result?.issues ?: emptyList()) + state.reimportIssues) {
-            Text("• $issue", style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
+            LText("• $issue", style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
         }
     }
 }
@@ -587,7 +613,7 @@ fun Pes13BottomBar(state: Pes13State) {
     }
     Column(Modifier.imePadding()) {
         FrostedDock {
-            Text(
+            LText(
                 status,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (state.exportResult?.ok == true) pal.accent else pal.textMuted,
@@ -645,7 +671,7 @@ private fun P13Input(
     val pal = LocalPalette.current
     Column(modifier) {
         if (label.isNotEmpty()) {
-            Text(
+            LText(
                 label.uppercase(),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = pal.textMuted,
@@ -665,7 +691,7 @@ private fun P13Input(
             contentAlignment = Alignment.CenterStart
         ) {
             if (value.isEmpty()) {
-                Text(
+                LText(
                     placeholder,
                     style = TextStyle(color = pal.textFaint, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 )

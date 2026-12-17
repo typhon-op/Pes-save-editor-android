@@ -2,8 +2,10 @@ package com.typhon.peseditor.export
 
 import com.typhon.peseditor.core.Hashing
 import com.typhon.peseditor.save.PesGame
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -95,7 +97,7 @@ object ExportArchiveBuilder {
      */
     fun wrap(rebuilt: ByteArray, entryName: String): ByteArray {
         if (isZip(rebuilt)) return rebuilt
-        val out = ByteArrayOutputStream()
+        val out = ByteArrayOutputStream(rebuilt.size + 1024)
         ZipOutputStream(out).use { zip ->
             zip.putNextEntry(ZipEntry(safeEntryName(entryName)))
             zip.write(rebuilt)
@@ -124,29 +126,98 @@ object ExportArchiveBuilder {
      * Checks that the archive can be opened and extracted and holds every expected file with the
      * expected bytes. Returns null when it does, or a readable reason.
      *
+     * The archive is read one entry at a time, so a large backup is never expanded into memory
+     * as a whole.
+     *
      * [expected] is the edited package content by path for an archive save, and the wrapped
      * package under its entry name for a bare save.
      */
     fun verify(zip: ByteArray, expected: Map<String, ByteArray>): String? {
         if (zip.isEmpty()) return "The ZIP archive is empty."
         if (!isZip(zip)) return "The file is not a ZIP archive."
-        val entries = try {
-            read(zip)
+        return verifyStream(ByteArrayInputStream(zip), expected)
+    }
+
+    /**
+     * Streaming form of [verify]: reads [input] once, entry by entry. The stream is closed.
+     */
+    fun verifyStream(input: InputStream, expected: Map<String, ByteArray>): String? {
+        val wantedByName = LinkedHashMap<String, ByteArray>()
+        for ((name, bytes) in expected) wantedByName[safeEntryName(name)] = bytes
+        val missing = LinkedHashSet(wantedByName.keys)
+        var fileCount = 0
+        var allEmpty = true
+        val buffer = ByteArray(64 * 1024)
+        try {
+            val source = if (input.markSupported()) input else BufferedInputStream(input)
+            source.mark(4)
+            val head = ByteArray(4)
+            var gotHead = 0
+            while (gotHead < 4) {
+                val n = source.read(head, gotHead, 4 - gotHead)
+                if (n < 0) break
+                gotHead += n
+            }
+            source.reset()
+            if (gotHead < 4 || head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte() ||
+                !((head[2] == 3.toByte() && head[3] == 4.toByte()) ||
+                    (head[2] == 5.toByte() && head[3] == 6.toByte()))
+            ) {
+                return "The file is not a ZIP archive."
+            }
+            ZipInputStream(source).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (!entry.isDirectory) {
+                        fileCount++
+                        val name = entry.name.replace('\\', '/').trimStart('/')
+                        val want = wantedByName[name]
+                        if (want != null) {
+                            missing.remove(name)
+                            var offset = 0
+                            var over = false
+                            while (true) {
+                                val n = zip.read(buffer)
+                                if (n < 0) break
+                                if (n == 0) continue
+                                allEmpty = false
+                                if (!over) {
+                                    if (offset + n > want.size) {
+                                        over = true
+                                    } else {
+                                        for (i in 0 until n) {
+                                            if (buffer[i] != want[offset + i]) {
+                                                over = true
+                                                break
+                                            }
+                                        }
+                                    }
+                                    offset += n
+                                }
+                            }
+                            if (over || offset != want.size) {
+                                val held = if (over) "more than ${want.size}" else offset.toString()
+                                return "The ZIP entry $name holds $held byte(s), " +
+                                    "but ${want.size} byte(s) were rebuilt."
+                            }
+                        } else {
+                            while (true) {
+                                val n = zip.read(buffer)
+                                if (n < 0) break
+                                if (n > 0) allEmpty = false
+                            }
+                        }
+                    }
+                    zip.closeEntry()
+                }
+            }
         } catch (e: Exception) {
             return "The ZIP archive cannot be opened (${e.message ?: e.javaClass.simpleName})."
         }
-        val files = entries.filter { !it.directory }
-        if (files.isEmpty()) return "The ZIP archive holds no file."
-        if (files.all { it.bytes.isEmpty() }) return "Every file in the ZIP archive is empty."
-        for ((name, want) in expected) {
-            val wanted = safeEntryName(name)
-            val got = entries.firstOrNull { it.name == wanted }
-                ?: return "The ZIP archive does not hold $wanted."
-            if (got.bytes.size != want.size || !got.bytes.contentEquals(want)) {
-                return "The ZIP entry $wanted holds ${got.bytes.size} byte(s), " +
-                    "but ${want.size} byte(s) were rebuilt."
-            }
-        }
+        if (fileCount == 0) return "The ZIP archive holds no file."
+        if (allEmpty) return "Every file in the ZIP archive is empty."
+        val firstMissing = missing.firstOrNull()
+        if (firstMissing != null) return "The ZIP archive does not hold $firstMissing."
         return null
     }
 }

@@ -5,14 +5,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import com.typhon.peseditor.export.ExportArchiveBuilder
+import com.typhon.peseditor.i18n.AppLanguage
+import com.typhon.peseditor.i18n.LanguageState
 import com.typhon.peseditor.pes13.LocalFolder
 import com.typhon.peseditor.pes13.Pes13Crypt
 import com.typhon.peseditor.pes13.Pes13Detect
@@ -198,6 +200,7 @@ class VariantUiTest {
         )
         appGame = AppGame.PES2017
         page = 0
+        LanguageState.set(AppLanguage.ENGLISH)
         savesDir = saves!!
         originalArchive = File(savesDir, "Pes 2017.zip").readBytes()
         val onImport: () -> Unit = { state.openFile(File(savesDir, "Pes 2017.zip")) }
@@ -270,6 +273,20 @@ class VariantUiTest {
             compose.onNodeWithTag("variant_root_$variant").assertExists()
         }
         goToPage(0)
+
+        // 2b. The language button next to Check for updates switches English <-> Arabic.
+        if (variant == 1) {
+            compose.onNodeWithTag("language_button").performClick()
+            ui()
+            assertEquals(AppLanguage.ARABIC, LanguageState.language)
+            compose.onAllNodesWithText("استيراد ملف حفظ").onFirst().assertExists()
+            compose.onAllNodesWithText("التحقق من التحديثات").onFirst().assertExists()
+            compose.onAllNodesWithText("English").onFirst().assertExists()
+            compose.onNodeWithTag("language_button").performClick()
+            ui()
+            assertEquals(AppLanguage.ENGLISH, LanguageState.language)
+            compose.onAllNodesWithText("IMPORT SAVE").onFirst().assertExists()
+        }
 
         // 3. Import the user's real PES 2017 archive through the UI button.
         clickText("IMPORT SAVE")
@@ -367,38 +384,43 @@ class VariantUiTest {
         val before = pes13.layout!!.saves.getValue(path).gp
         assertEquals(300L, before)
         pes13.setActive(path)
-        pes13.draftGp("777777")
         ui()
+        // Typing is locked: only the quick buttons change GP and Club Value.
+        compose.onNodeWithTag("p13_gp_input").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("p13_club_value_input").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("p13_gp_1m").performScrollTo().performClick()
+        ui()
+        assertEquals("1000000", pes13.gpDraft)
         clickText("SAVE CHANGES")
         waitFor("PES 2013 GP saved") {
             pes13.busy == null && (pes13.session?.isGpEdited(path) == true || pes13.lastError != null)
         }
         assertNull("PES 2013 Save Changes failed: ${pes13.lastError}", pes13.lastError)
-        assertEquals(777_777L, pes13.activeGp)
-        assertEquals(777_777L, Pes13Save.parse(Pes13Crypt.decrypt(pes13.session!!.workingFiles().getValue(path)), "ML01.bin").gp)
+        assertEquals(1_000_000L, pes13.activeGp)
+        assertEquals(1_000_000L, Pes13Save.parse(Pes13Crypt.decrypt(pes13.session!!.workingFiles().getValue(path)), "ML01.bin").gp)
 
-        // Club Value accepts typed input even before a currency is picked, and has the same
-        // Apply, Undo and Revert controls as GP.
+        // Club Value has +1K, +1M, +10M and MAX buttons plus Apply, Undo and Revert; typing is
+        // locked. It works before a currency is picked (Euro value).
         pes13.setActive(path)
         ui()
         assertFalse("the PES 2013 currency must start unknown", pes13.currencyKnown)
-        compose.onNodeWithTag("p13_club_value_input").performScrollTo().performTextInput("250000000")
-        ui()
-        assertEquals("250000000", pes13.clubDraft)
         for (label in listOf("APPLY CLUB VALUE", "UNDO CLUB", "REVERT CLUB")) {
             assertTrue(
                 "$label button must exist",
                 compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
             )
         }
+        compose.onNodeWithTag("p13_club_1m").performScrollTo().performClick()
+        ui()
+        assertEquals("1000000", pes13.clubDraft)
         clickText("APPLY CLUB VALUE", scroll = true)
         waitFor("PES 2013 club value applied") {
             pes13.busy == null && (pes13.session?.isClubEdited(path) == true || pes13.lastError != null)
         }
         assertNull("PES 2013 club apply failed: ${pes13.lastError}", pes13.lastError)
-        assertEquals(25_000_000_000L, pes13.session!!.editsFor(path).clubValue)
+        assertEquals(100_000_000L, pes13.session!!.editsFor(path).clubValue)
         assertEquals(
-            25_000_000_000L,
+            100_000_000L,
             Pes13Save.parse(
                 Pes13Crypt.decrypt(pes13.session!!.workingFiles().getValue(path)),
                 "ML01.bin"
@@ -409,15 +431,18 @@ class VariantUiTest {
             pes13.busy == null && pes13.session?.isClubEdited(path) == false
         }
         assertNull("PES 2013 club undo failed: ${pes13.lastError}", pes13.lastError)
-        assertEquals(777_777L, pes13.session!!.editsFor(path).gp)
+        assertEquals(1_000_000L, pes13.session!!.editsFor(path).gp)
         pes13.setActive(path)
-        pes13.draftClub("250000000")
         ui()
+        compose.onNodeWithTag("p13_club_max").performScrollTo().performClick()
+        ui()
+        assertEquals(pes13.maxClubDisplayed.toString(), pes13.clubDraft)
         clickText("APPLY CLUB VALUE", scroll = true)
         waitFor("PES 2013 club value applied again") {
             pes13.busy == null && (pes13.session?.isClubEdited(path) == true || pes13.lastError != null)
         }
         assertNull("PES 2013 second club apply failed: ${pes13.lastError}", pes13.lastError)
+        assertEquals(Pes13Save.MAX_CLUB_VALUE, pes13.session!!.editsFor(path).clubValue)
 
         // Become a Legend player values have +10 and Apply, Undo and Revert controls.
         val blPath = "Pro Evolution Soccer 2013/save/BL01.bin"
@@ -430,6 +455,8 @@ class VariantUiTest {
                 compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
             )
         }
+        compose.onNodeWithTag("p13_ability_0").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithTag("p13_ability_max_0").assertExists()
         clickText("+10", scroll = true)
         val blBumped = (blOriginal + 10).coerceAtMost(99)
         assertEquals(blBumped.toString(), pes13.abilityDrafts[0])
@@ -459,9 +486,9 @@ class VariantUiTest {
             Pes13TreeFile(it.path.removePrefix("KONAMI/"), it.bytes)
         }
         val reimported = Pes13Detect.detect(exported, "Download")
-        assertEquals(777_777L, reimported.saves.getValue(path).gp)
-        assertEquals(777_777L, Pes13Format.readU32(Pes13Crypt.decrypt(File(p13Out, "KONAMI/$path").readBytes()), Pes13Format.GP_OFFSET))
-        assertEquals(25_000_000_000L, reimported.saves.getValue(path).clubValue)
+        assertEquals(1_000_000L, reimported.saves.getValue(path).gp)
+        assertEquals(1_000_000L, Pes13Format.readU32(Pes13Crypt.decrypt(File(p13Out, "KONAMI/$path").readBytes()), Pes13Format.GP_OFFSET))
+        assertEquals(Pes13Save.MAX_CLUB_VALUE, reimported.saves.getValue(path).clubValue)
         assertEquals(blBumped, reimported.saves.getValue(blPath).abilityValue(0))
         // Original user folder is untouched.
         assertEquals(300L, Pes13Detect.detect(LocalFolder(File(savesDir, "KONAMI"), "KONAMI").readAll(), "KONAMI").saves.getValue(path).gp)

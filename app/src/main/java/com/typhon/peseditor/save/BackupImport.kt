@@ -4,6 +4,8 @@ import com.typhon.peseditor.pes.GameProfile
 import com.typhon.peseditor.stfs.StfsPackage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -17,20 +19,51 @@ data class ImportDiagnostic(
     val detail: String
 )
 
-/** One file lifted out of a ZIP (or a lone file chosen by the user). */
-data class ArchiveEntry(
+/**
+ * One file lifted out of a ZIP (or a lone file chosen by the user).
+ *
+ * The bytes of a large entry are read from the source archive on demand, never all kept in
+ * memory together: a backup can hold up to 20 Master League and 20 Become a Legend saves.
+ */
+class ArchiveEntry(
     val name: String,
-    val bytes: ByteArray,
+    private val storedBytes: ByteArray?,
     val directory: Boolean,
-    val time: Long
-)
+    val time: Long,
+    private val sourceZip: ByteArray? = null,
+    private val zipIndex: Int = -1
+) {
+    val bytes: ByteArray
+        get() = storedBytes ?: sourceZip?.let { extractZipEntry(it, zipIndex) } ?: ByteArray(0)
+}
+
+private fun extractZipEntry(zip: ByteArray, index: Int): ByteArray {
+    if (index < 0) return ByteArray(0)
+    try {
+        ZipInputStream(ByteArrayInputStream(zip)).use { stream ->
+            var i = 0
+            while (true) {
+                val entry = stream.nextEntry ?: break
+                if (i == index) {
+                    if (entry.isDirectory) return ByteArray(0)
+                    return stream.readBytes()
+                }
+                stream.closeEntry()
+                i++
+            }
+        }
+    } catch (_: Exception) {
+    }
+    return ByteArray(0)
+}
 
 /** A save package found inside a native-port backup. */
 class NativePackage(
     val dataPath: String,
     val folder: String,
-    val bytes: ByteArray,
-    val save: NativeSave,
+    val header: NativeHeader,
+    private val bytesProvider: () -> ByteArray,
+    private val saveProvider: (() -> NativeSave)? = null,
     val title: String,
     val description: String,
     val displayName: String,
@@ -38,14 +71,22 @@ class NativePackage(
     val nested: Boolean,
     val infBytes: ByteArray? = null,
     /** Stable slot of this package: its folder name, or its file name for a bare save. */
-    val slot: String = ""
+    val slot: String = "",
+    /** Size of the payload inside the archive, known without loading it. */
+    val payloadSize: Int = 0
 ) {
-    val saveType: NativeSaveType get() = save.saveType
-    val game: GameProfile? get() = save.game
+    val saveType: NativeSaveType get() = header.type
+    val game: GameProfile? get() = header.game
+
+    /** Payload bytes, read from the source archive when asked and not kept afterwards. */
+    val bytes: ByteArray get() = bytesProvider()
+
+    val save: NativeSave get() = saveProvider?.invoke() ?: NativeSave.parse(bytes)
+
     fun label(): String = buildString {
-        append(save.header.gameLabel)
+        append(header.gameLabel)
         append(" · ")
-        append(save.header.type.label)
+        append(header.type.label)
         if (backupCopy) append(" (rotated copy)")
     }
 }
@@ -57,7 +98,9 @@ class NativeBackup(
     val entries: List<ArchiveEntry>,
     val packages: List<NativePackage>,
     val diagnostics: List<ImportDiagnostic>,
-    val notes: List<String>
+    val notes: List<String>,
+    /** The compressed source archive, kept once so any payload can be streamed out of it. */
+    val sourceZip: ByteArray? = null
 ) {
     /** Master League first, then Become a Legend, then anything else; rotated copies last. */
     fun primary(): NativePackage = packages.sortedWith(
@@ -85,6 +128,35 @@ class NativeBackup(
             return replacements[packages.first().dataPath]
                 ?: throw SaveException("Nothing to export: the save was not edited.")
         }
+        val zipBytes = sourceZip
+        if (zipBytes != null) {
+            // Stream entry by entry straight from the source archive. Unedited entries are
+            // copied with a small buffer, so the payloads never all sit in the heap together.
+            val out = ByteArrayOutputStream(zipBytes.size.coerceAtLeast(1024))
+            ZipOutputStream(out).use { zip ->
+                ZipInputStream(ByteArrayInputStream(zipBytes)).use { input ->
+                    while (true) {
+                        val entry = input.nextEntry ?: break
+                        val name = entry.name.replace('\\', '/')
+                        val target = ZipEntry(entry.name)
+                        if (entry.time > 0) target.time = entry.time
+                        zip.putNextEntry(target)
+                        if (!entry.isDirectory) {
+                            val replacement = replacements[name]
+                            if (replacement != null) {
+                                zip.write(replacement)
+                            } else {
+                                copyStream(input, zip)
+                            }
+                        }
+                        zip.closeEntry()
+                        input.closeEntry()
+                    }
+                }
+            }
+            return out.toByteArray()
+        }
+        // Small in-memory backups built directly by tests keep the entry-list path.
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
             for (entry in entries) {
@@ -104,38 +176,86 @@ class NativeBackup(
      * Compares an exported ZIP with the imported one: entry names, order, directory status,
      * uncompressed size and content. Edited entries must equal [replacements].
      * Returns null when the archive matches, or a short reason.
+     *
+     * Both archives are streamed one entry at a time; a large backup is never expanded as a
+     * whole in memory for the check.
      */
     fun verifyArchive(exported: ByteArray, replacements: Map<String, ByteArray>): String? {
         if (!archive) return null
-        val actual = ArrayList<Triple<String, Boolean, ByteArray>>()
+        val zipBytes = sourceZip
+        if (zipBytes == null) {
+            val actual = ArrayList<Triple<String, Boolean, ByteArray>>()
+            try {
+                ZipInputStream(ByteArrayInputStream(exported)).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        val content = if (entry.isDirectory) ByteArray(0) else zip.readBytes()
+                        actual.add(Triple(entry.name.replace('\\', '/'), entry.isDirectory, content))
+                        zip.closeEntry()
+                    }
+                }
+            } catch (e: Exception) {
+                return "The exported archive is not a readable ZIP (${e.message})."
+            }
+            if (actual.size != entries.size) {
+                return "The export has ${actual.size} archive entries, expected ${entries.size}."
+            }
+            for (i in entries.indices) {
+                val want = entries[i]
+                val got = actual[i]
+                if (want.name != got.first) return "Archive entry ${i + 1} was renamed."
+                if (want.directory != got.second) return "Archive entry ${want.name} changed type."
+                if (want.directory) continue
+                val expected = replacements[want.name] ?: want.bytes
+                if (expected.size != got.third.size) {
+                    return "Archive entry ${want.name} changed size."
+                }
+                if (!expected.contentEquals(got.third)) {
+                    return "Archive entry ${want.name} changed content."
+                }
+            }
+            return null
+        }
         try {
-            ZipInputStream(ByteArrayInputStream(exported)).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    val content = if (entry.isDirectory) ByteArray(0) else zip.readBytes()
-                    actual.add(Triple(entry.name.replace('\\', '/'), entry.isDirectory, content))
-                    zip.closeEntry()
+            ZipInputStream(ByteArrayInputStream(zipBytes)).use { original ->
+                ZipInputStream(ByteArrayInputStream(exported)).use { actual ->
+                    var index = 0
+                    while (true) {
+                        val want = original.nextEntry
+                        val got = actual.nextEntry
+                        if (want == null && got == null) break
+                        if (want == null) {
+                            return "The export has more archive entries than expected."
+                        }
+                        if (got == null) {
+                            return "The export has fewer archive entries than expected."
+                        }
+                        val wantName = want.name.replace('\\', '/')
+                        val gotName = got.name.replace('\\', '/')
+                        if (wantName != gotName) return "Archive entry ${index + 1} was renamed."
+                        if (want.isDirectory != got.isDirectory) {
+                            return "Archive entry $wantName changed type."
+                        }
+                        if (!want.isDirectory) {
+                            val target = replacements[wantName]
+                            if (target != null) {
+                                val issue = compareStreamToBytes(actual, target)
+                                if (issue == "size") return "Archive entry $wantName changed size."
+                                if (issue == "content") return "Archive entry $wantName changed content."
+                            } else {
+                                val issue = compareStreams(original, actual)
+                                if (issue == "size") return "Archive entry $wantName changed size."
+                                if (issue == "content") return "Archive entry $wantName changed content."
+                            }
+                        }
+                        original.closeEntry()
+                        actual.closeEntry()
+                        index++
+                    }
                 }
             }
         } catch (e: Exception) {
             return "The exported archive is not a readable ZIP (${e.message})."
-        }
-        if (actual.size != entries.size) {
-            return "The export has ${actual.size} archive entries, expected ${entries.size}."
-        }
-        for (i in entries.indices) {
-            val want = entries[i]
-            val got = actual[i]
-            if (want.name != got.first) return "Archive entry ${i + 1} was renamed."
-            if (want.directory != got.second) return "Archive entry ${want.name} changed type."
-            if (want.directory) continue
-            val expected = replacements[want.name] ?: want.bytes
-            if (expected.size != got.third.size) {
-                return "Archive entry ${want.name} changed size."
-            }
-            if (!expected.contentEquals(got.third)) {
-                return "Archive entry ${want.name} changed content."
-            }
         }
         return null
     }
@@ -247,14 +367,16 @@ object SaveImporter {
             val pkg = NativePackage(
                 dataPath = fileName,
                 folder = "",
-                bytes = bytes,
-                save = save,
+                header = save.header,
+                bytesProvider = { bytes },
+                saveProvider = { save },
                 title = save.header.type.label,
                 description = "",
                 displayName = fileName,
                 backupCopy = false,
                 nested = false,
-                slot = fileName
+                slot = fileName,
+                payloadSize = bytes.size
             )
             diagnostics.add(
                 ImportDiagnostic(fileName, bytes.size.toLong(), DiagnosticStatus.ACCEPTED, pkg.label())
@@ -284,185 +406,240 @@ object SaveImporter {
         return ImportOutcome.Xbox(loaded, diagnostics)
     }
 
+    private class Candidate(
+        val name: String,
+        val index: Int,
+        val time: Long,
+        val header: NativeHeader,
+        val payloadSize: Int
+    )
+
     private fun importArchive(
         bytes: ByteArray,
         fileName: String,
         diagnostics: MutableList<ImportDiagnostic>
     ): ImportOutcome {
-        val entries = readArchive(bytes, "", diagnostics)
+        val entries = ArrayList<ArchiveEntry>()
+        val metadata = HashMap<String, ByteArray>()
+        val candidates = ArrayList<Candidate>()
+        var loaded: LoadedSave? = null
+        var fileCount = 0
+        var total = 0L
+        try {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                var index = 0
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (entries.size >= MAX_ENTRIES) {
+                        diagnostics.add(
+                            ImportDiagnostic("<archive>", bytes.size.toLong(), DiagnosticStatus.SKIPPED, "entry limit $MAX_ENTRIES reached")
+                        )
+                        break
+                    }
+                    val name = entry.name.replace('\\', '/')
+                    if (entry.isDirectory) {
+                        entries.add(ArchiveEntry(name, ByteArray(0), true, entry.time, bytes, index))
+                        zip.closeEntry()
+                        index++
+                        continue
+                    }
+                    // One entry at a time. A large payload is parsed and dropped; its bytes are
+                    // read again from the source archive only when a caller asks for them.
+                    val content = zip.readBytes()
+                    total += content.size
+                    if (total > MAX_TOTAL) {
+                        throw ImportFailure(
+                            "The archive expands to more than ${MAX_TOTAL / (1024 * 1024)} MB; import stopped for safety.",
+                            diagnostics
+                        )
+                    }
+                    fileCount++
+                    val lower = name.substringAfterLast('/').lowercase()
+                    // A ZIP that holds another ZIP cannot be edited safely: the inner archive
+                    // would be copied back unchanged while the export looks successful.
+                    if (isZip(content)) {
+                        diagnostics.add(
+                            ImportDiagnostic(
+                                name,
+                                content.size.toLong(),
+                                DiagnosticStatus.REJECTED,
+                                "nested ZIP archive: import the inner PES 2017 or PES 2018 ZIP directly"
+                            )
+                        )
+                        throw ImportFailure(
+                            "This archive holds another ZIP file ($name). Nested archives are " +
+                                "not supported. Extract it first, then import the inner PES 2017.zip or " +
+                                "PES 2018.zip directly.",
+                            diagnostics
+                        )
+                    }
+                    val isNative = NativeFormat.isNative(content)
+                    val small = content.size <= MAX_INLINE_ENTRY
+                    when {
+                        isNative -> {
+                            val parsed = runCatching { NativeSave.parse(content) }
+                            parsed.onSuccess { save ->
+                                candidates.add(Candidate(name, index, entry.time, save.header, content.size))
+                                diagnostics.add(
+                                    ImportDiagnostic(
+                                        name,
+                                        content.size.toLong(),
+                                        DiagnosticStatus.ACCEPTED,
+                                        "${save.header.gameLabel} · ${save.header.type.label} · ${save.teams.size} teams · " +
+                                            "${save.players.size} players · ${save.header.gameEvidence}"
+                                    )
+                                )
+                            }.onFailure { error ->
+                                diagnostics.add(
+                                    ImportDiagnostic(
+                                        name,
+                                        content.size.toLong(),
+                                        DiagnosticStatus.REJECTED,
+                                        error.message ?: "unreadable native save"
+                                    )
+                                )
+                            }
+                        }
+
+                        lower.endsWith(".bin") -> {
+                            val decoded = runCatching { SaveDetector.decrypt(content) }.getOrDefault(emptyList())
+                                .firstOrNull { it.confidence >= 55 }
+                            if (decoded != null && loaded == null) {
+                                loaded = LoadedSave(
+                                    decoded = decoded,
+                                    originalBytes = content,
+                                    stfs = null,
+                                    stfsFile = null,
+                                    source = SaveSource.ZIP_ENTRY,
+                                    displayName = name
+                                )
+                                diagnostics.add(
+                                    ImportDiagnostic(
+                                        name,
+                                        content.size.toLong(),
+                                        DiagnosticStatus.ACCEPTED,
+                                        "encrypted PES ${decoded.profile.displayName} payload (${decoded.confidence}% confidence)"
+                                    )
+                                )
+                            } else {
+                                val nativeReason = (NativeFormat.probe(content) as? NativeProbe.Reject)?.reason
+                                val detail = if (nativeReason != null && content.size > 0x50 &&
+                                    NativeFormat.readBe32(content, NativeFormat.HEADER_TAG_OFFSET) == NativeFormat.HEADER_TAG.toLong()
+                                ) {
+                                    "native-port save rejected: $nativeReason"
+                                } else {
+                                    "not a native-port save, and the PES header does not decrypt with either game key"
+                                }
+                                diagnostics.add(
+                                    ImportDiagnostic(name, content.size.toLong(), DiagnosticStatus.REJECTED, detail)
+                                )
+                            }
+                        }
+
+                        METADATA_SUFFIXES.any { lower.endsWith(it) } -> {
+                            if (small) metadata[name] = content
+                            diagnostics.add(
+                                ImportDiagnostic(name, content.size.toLong(), DiagnosticStatus.SKIPPED, "package metadata")
+                            )
+                        }
+
+                        else -> {
+                            diagnostics.add(
+                                ImportDiagnostic(name, content.size.toLong(), DiagnosticStatus.SKIPPED, "not a recognised save file")
+                            )
+                        }
+                    }
+                    entries.add(
+                        ArchiveEntry(
+                            name = name,
+                            storedBytes = if (small && !isNative) content else null,
+                            directory = false,
+                            time = entry.time,
+                            sourceZip = bytes,
+                            zipIndex = index
+                        )
+                    )
+                    zip.closeEntry()
+                    index++
+                }
+            }
+        } catch (failure: ImportFailure) {
+            throw failure
+        } catch (error: Exception) {
+            if (entries.isEmpty()) {
+                throw ImportFailure(
+                    "The archive is damaged or is not a readable ZIP file (${error.javaClass.simpleName}: ${error.message}).",
+                    diagnostics
+                )
+            }
+            diagnostics.add(
+                ImportDiagnostic(
+                    "<archive>",
+                    bytes.size.toLong(),
+                    DiagnosticStatus.REJECTED,
+                    "archive ended early: ${error.message}"
+                )
+            )
+        }
         if (entries.isEmpty()) {
             throw ImportFailure("The archive is empty: it holds no files at all.", diagnostics)
         }
-        val files = entries.filter { !it.directory }
-        if (files.isEmpty()) {
+        if (fileCount == 0) {
             throw ImportFailure("The archive holds only folders, with no save data inside.", diagnostics)
         }
 
-        // Option A: a ZIP that holds another ZIP (for example "Two saves.zip" with an inner
-        // "Pes 2017.zip") cannot be edited safely, because the inner archive would be copied
-        // back unchanged while the export looks successful. Refuse it with a clear reason.
-        val nestedZip = files.firstOrNull { isZip(it.bytes) }
-        if (nestedZip != null) {
-            diagnostics.add(
-                ImportDiagnostic(
-                    nestedZip.name,
-                    nestedZip.bytes.size.toLong(),
-                    DiagnosticStatus.REJECTED,
-                    "nested ZIP archive: import the inner PES 2017 or PES 2018 ZIP directly"
-                )
-            )
-            throw ImportFailure(
-                "This archive holds another ZIP file (${nestedZip.name}). Nested archives are " +
-                    "not supported. Extract it first, then import the inner PES 2017.zip or " +
-                    "PES 2018.zip directly.",
-                diagnostics
-            )
-        }
-
-        val collector = Collector(diagnostics)
-        scanFiles(files, collector)
-
-        if (collector.packages.isNotEmpty()) {
+        val packages = candidates.map { candidate -> makePackage(candidate, metadata, bytes) }
+        if (packages.isNotEmpty()) {
             val notes = ArrayList<String>()
             notes.add(
-                "Android native-port backup: ${collector.packages.size} save package(s) found under " +
-                    "${collector.packages.map { it.folder }.distinct().joinToString(", ")}"
+                "Android native-port backup: ${packages.size} save package(s) found under " +
+                    "${packages.map { it.folder }.distinct().joinToString(", ")}"
             )
-            val primary = NativeBackup(fileName, true, entries, collector.packages, diagnostics, notes).primary()
-            notes.add("Opened automatically: ${primary.label()} (${primary.dataPath})")
-            return ImportOutcome.Native(
-                NativeBackup(fileName, true, entries, collector.packages, diagnostics, notes)
-            )
+            val backup = NativeBackup(fileName, true, entries, packages, diagnostics, notes, bytes)
+            notes.add("Opened automatically: ${backup.primary().label()} (${backup.primary().dataPath})")
+            return ImportOutcome.Native(backup)
         }
 
-        collector.loaded?.let { return ImportOutcome.Xbox(it, diagnostics) }
+        loaded?.let { return ImportOutcome.Xbox(it, diagnostics) }
 
-        throw ImportFailure(explainEmpty(files.size, diagnostics), diagnostics)
-    }
-
-    private class Collector(val diagnostics: MutableList<ImportDiagnostic>) {
-        val packages = ArrayList<NativePackage>()
-        var loaded: LoadedSave? = null
-    }
-
-    private fun scanFiles(files: List<ArchiveEntry>, collector: Collector) {
-        for (entry in files) {
-            val base = entry.name.substringAfterLast('/')
-            val lower = base.lowercase()
-            when {
-                NativeFormat.isNative(entry.bytes) -> {
-                    val parsed = runCatching { NativeSave.parse(entry.bytes) }
-                    parsed.onSuccess { save ->
-                        collector.packages.add(makePackage(files, entry, save))
-                        collector.diagnostics.add(
-                            ImportDiagnostic(
-                                entry.name,
-                                entry.bytes.size.toLong(),
-                                DiagnosticStatus.ACCEPTED,
-                                "${save.header.gameLabel} · ${save.header.type.label} · ${save.teams.size} teams · " +
-                                    "${save.players.size} players · ${save.header.gameEvidence}"
-                            )
-                        )
-                    }.onFailure { error ->
-                        collector.diagnostics.add(
-                            ImportDiagnostic(
-                                entry.name,
-                                entry.bytes.size.toLong(),
-                                DiagnosticStatus.REJECTED,
-                                error.message ?: "unreadable native save"
-                            )
-                        )
-                    }
-                }
-
-                lower.endsWith(".bin") -> {
-                    val decoded = runCatching { SaveDetector.decrypt(entry.bytes) }.getOrDefault(emptyList())
-                        .firstOrNull { it.confidence >= 55 }
-                    if (decoded != null && collector.loaded == null) {
-                        collector.loaded = LoadedSave(
-                            decoded = decoded,
-                            originalBytes = entry.bytes,
-                            stfs = null,
-                            stfsFile = null,
-                            source = SaveSource.ZIP_ENTRY,
-                            displayName = entry.name
-                        )
-                        collector.diagnostics.add(
-                            ImportDiagnostic(
-                                entry.name,
-                                entry.bytes.size.toLong(),
-                                DiagnosticStatus.ACCEPTED,
-                                "encrypted PES ${decoded.profile.displayName} payload (${decoded.confidence}% confidence)"
-                            )
-                        )
-                    } else {
-                        val nativeReason = (NativeFormat.probe(entry.bytes) as? NativeProbe.Reject)?.reason
-                        val detail = if (nativeReason != null && entry.bytes.size > 0x50 &&
-                            NativeFormat.readBe32(entry.bytes, NativeFormat.HEADER_TAG_OFFSET) == NativeFormat.HEADER_TAG.toLong()
-                        ) {
-                            "native-port save rejected: $nativeReason"
-                        } else {
-                            "not a native-port save, and the PES header does not decrypt with either game key"
-                        }
-                        collector.diagnostics.add(
-                            ImportDiagnostic(
-                                entry.name,
-                                entry.bytes.size.toLong(),
-                                DiagnosticStatus.REJECTED,
-                                detail
-                            )
-                        )
-                    }
-                }
-
-                METADATA_SUFFIXES.any { lower.endsWith(it) } -> {
-                    collector.diagnostics.add(
-                        ImportDiagnostic(entry.name, entry.bytes.size.toLong(), DiagnosticStatus.SKIPPED, "package metadata")
-                    )
-                }
-
-                else -> {
-                    collector.diagnostics.add(
-                        ImportDiagnostic(entry.name, entry.bytes.size.toLong(), DiagnosticStatus.SKIPPED, "not a recognised save file")
-                    )
-                }
-            }
-        }
+        throw ImportFailure(explainEmpty(fileCount, diagnostics), diagnostics)
     }
 
     private fun makePackage(
-        files: List<ArchiveEntry>,
-        entry: ArchiveEntry,
-        save: NativeSave
+        candidate: Candidate,
+        metadata: Map<String, ByteArray>,
+        sourceZip: ByteArray
     ): NativePackage {
-        val folder = if (entry.name.contains('/')) entry.name.substringBeforeLast('/') + "/" else ""
-        val xcontent = files.firstOrNull { it.name == folder + ".xcontent" }
+        val entryName = candidate.name
+        val folder = if (entryName.contains('/')) entryName.substringBeforeLast('/') + "/" else ""
+        val xcontent = metadata[folder + ".xcontent"]
         // PES 2018 stores the readable name in a sibling ".title" file next to the package
         // folder (content/00000001/ML00000000.title). Read it when it is there and valid.
         val titleFile = if (folder.isNotBlank()) {
-            files.firstOrNull { it.name == folder.trimEnd('/') + ".title" }
+            metadata[folder.trimEnd('/') + ".title"]
         } else null
-        val inf = files.firstOrNull { it.name == folder + "data.inf" }
-        val title = inf?.let { readInfTitle(it.bytes) } ?: save.header.type.label
-        val description = inf?.let { readInfDescription(it.bytes) } ?: ""
+        val inf = metadata[folder + "data.inf"]
+        val title = inf?.let { readInfTitle(it) } ?: candidate.header.type.label
+        val description = inf?.let { readInfDescription(it) } ?: ""
         val slot = folder.trimEnd('/').substringAfterLast('/').ifBlank {
-            entry.name.substringAfterLast('/').substringBeforeLast('.').ifBlank { "save" }
+            entryName.substringAfterLast('/').substringBeforeLast('.').ifBlank { "save" }
         }
-        val named = xcontent?.let { readXcontentName(it.bytes) }.orEmpty()
-            .ifBlank { titleFile?.let { readTitleName(it.bytes) }.orEmpty() }
+        val named = xcontent?.let { readXcontentName(it) }.orEmpty()
+            .ifBlank { titleFile?.let { readTitleName(it) }.orEmpty() }
         val display = named.ifBlank { slot }
         return NativePackage(
-            dataPath = entry.name,
+            dataPath = entryName,
             folder = if (folder.isBlank()) "" else folder,
-            bytes = entry.bytes,
-            save = save,
+            header = candidate.header,
+            bytesProvider = { extractZipEntry(sourceZip, candidate.index) },
             title = title,
             description = description,
             displayName = display,
-            backupCopy = folder.contains(".bak") || entry.name.contains(".bak/"),
+            backupCopy = folder.contains(".bak") || entryName.contains(".bak/"),
             nested = false,
-            infBytes = inf?.bytes,
-            slot = slot
+            infBytes = inf,
+            slot = slot,
+            payloadSize = candidate.payloadSize
         )
     }
 
@@ -510,61 +687,6 @@ object SaveImporter {
         return String(bytes, offset, end - offset, Charsets.UTF_8).trim()
     }
 
-    private fun readArchive(
-        bytes: ByteArray,
-        prefix: String,
-        diagnostics: MutableList<ImportDiagnostic>
-    ): List<ArchiveEntry> {
-        val out = ArrayList<ArchiveEntry>()
-        var total = 0L
-        try {
-            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    if (out.size >= MAX_ENTRIES) {
-                        diagnostics.add(
-                            ImportDiagnostic(prefix + "<archive>", bytes.size.toLong(), DiagnosticStatus.SKIPPED, "entry limit $MAX_ENTRIES reached")
-                        )
-                        break
-                    }
-                    val name = prefix + entry.name.replace('\\', '/')
-                    if (entry.isDirectory) {
-                        out.add(ArchiveEntry(name, ByteArray(0), true, entry.time))
-                        zip.closeEntry()
-                        continue
-                    }
-                    val content = zip.readBytes()
-                    total += content.size
-                    if (total > MAX_TOTAL) {
-                        throw ImportFailure(
-                            "The archive expands to more than ${MAX_TOTAL / (1024 * 1024)} MB; import stopped for safety.",
-                            diagnostics
-                        )
-                    }
-                    out.add(ArchiveEntry(name, content, false, entry.time))
-                    zip.closeEntry()
-                }
-            }
-        } catch (failure: ImportFailure) {
-            throw failure
-        } catch (error: Exception) {
-            if (out.isEmpty()) {
-                throw ImportFailure(
-                    "The archive is damaged or is not a readable ZIP file (${error.javaClass.simpleName}: ${error.message}).",
-                    diagnostics
-                )
-            }
-            diagnostics.add(
-                ImportDiagnostic(
-                    prefix + "<archive>",
-                    bytes.size.toLong(),
-                    DiagnosticStatus.REJECTED,
-                    "archive ended early: ${error.message}"
-                )
-            )
-        }
-        return out
-    }
 
     private fun explainEmpty(fileCount: Int, diagnostics: List<ImportDiagnostic>): String {
         val rejected = diagnostics.filter { it.status == DiagnosticStatus.REJECTED }
@@ -586,4 +708,64 @@ object SaveImporter {
     private fun rejectLines(rejected: List<ImportDiagnostic>): List<String> = rejected.take(5).map {
         "· ${it.path}: ${it.detail}"
     }
+}
+
+/** Metadata entries up to this size stay inline; larger entries are read on demand. */
+private const val MAX_INLINE_ENTRY = 256 * 1024
+
+private fun copyStream(input: InputStream, output: OutputStream) {
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+        val n = input.read(buffer)
+        if (n < 0) break
+        if (n > 0) output.write(buffer, 0, n)
+    }
+}
+
+/** Fills [buffer] as far as the stream allows. Returns the count, or -1 at end of stream. */
+private fun readChunk(input: InputStream, buffer: ByteArray): Int {
+    var total = 0
+    while (total < buffer.size) {
+        val n = input.read(buffer, total, buffer.size - total)
+        if (n < 0) break
+        if (n == 0) continue
+        total += n
+    }
+    return if (total == 0) -1 else total
+}
+
+/** Compares two entry streams with a small buffer. Returns "size", "content" or null. */
+private fun compareStreams(a: InputStream, b: InputStream): String? {
+    val ba = ByteArray(64 * 1024)
+    val bb = ByteArray(64 * 1024)
+    var diff = false
+    while (true) {
+        val na = readChunk(a, ba)
+        val nb = readChunk(b, bb)
+        if (na != nb) return "size"
+        if (na < 0) break
+        for (i in 0 until na) {
+            if (ba[i] != bb[i]) {
+                diff = true
+                break
+            }
+        }
+    }
+    return if (diff) "content" else null
+}
+
+/** Compares an entry stream with [want] without loading the whole entry. */
+private fun compareStreamToBytes(input: InputStream, want: ByteArray): String? {
+    val buffer = ByteArray(64 * 1024)
+    var offset = 0
+    while (true) {
+        val n = readChunk(input, buffer)
+        if (n < 0) break
+        if (offset + n > want.size) return "size"
+        for (i in 0 until n) {
+            if (buffer[i] != want[offset + i]) return "content"
+        }
+        offset += n
+    }
+    return if (offset != want.size) "size" else null
 }

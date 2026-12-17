@@ -6,6 +6,8 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import com.typhon.peseditor.core.Hashing
 import com.typhon.peseditor.saf.SafSupport
+import java.io.InputStream
+import java.security.MessageDigest
 
 /**
  * File names for an export. A duplicate is never resolved by appending a number after ".zip";
@@ -110,6 +112,7 @@ class SafExport(private val context: Context) {
         name: String,
         bytes: ByteArray,
         overwrite: Boolean,
+        verifyStoredStream: ((InputStream) -> String?)? = null,
         verifyStored: ((ByteArray) -> String?)? = null
     ): DeliveryResult {
         if (!ExportNames.isCleanArchiveName(name)) {
@@ -161,27 +164,18 @@ class SafExport(private val context: Context) {
             return DeliveryResult.Failed("The file $name could not be written: ${e.message ?: "the provider refused it"}.")
         }
 
-        // Read the file back: the bytes and the hash decide, never the provider's metadata.
-        val stored = try {
-            resolver.openInputStream(target)?.use { it.readBytes() }
-        } catch (e: Exception) {
-            null
-        } ?: return DeliveryResult.Failed(
-            "The file $name was written but could not be read back. Check the folder before you use it."
-        )
-        if (stored.size != bytes.size || !stored.contentEquals(bytes)) {
-            return DeliveryResult.Failed(
-                "The file $name holds ${stored.size} byte(s) but ${bytes.size} were written. It is not verified."
-            )
+        // Read the file back: the hash and size decide, never the provider's metadata. The
+        // stream path never holds the whole archive in memory at once.
+        val stored = checkStored(target, bytes, verifyStoredStream, verifyStored)
+        if (stored is Stored.Failed) {
+            return DeliveryResult.Failed(stored.message)
         }
-        verifyStored?.invoke(stored)?.let { issue ->
-            return DeliveryResult.Failed("The written ZIP did not pass its content check: $issue")
-        }
+        stored as Stored.Ok
         return DeliveryResult.Written(
             name = name,
             folder = label(tree),
-            size = stored.size.toLong(),
-            sha256 = Hashing.sha256(stored),
+            size = stored.size,
+            sha256 = stored.sha256,
             uri = target.toString()
         )
     }
@@ -195,6 +189,7 @@ class SafExport(private val context: Context) {
         uri: Uri,
         suggestedName: String,
         bytes: ByteArray,
+        verifyStoredStream: ((InputStream) -> String?)? = null,
         verifyStored: ((ByteArray) -> String?)? = null
     ): DeliveryResult {
         if (!ExportNames.isCleanArchiveName(suggestedName)) {
@@ -217,30 +212,103 @@ class SafExport(private val context: Context) {
                 "The selected file could not be written: ${e.message ?: "the provider refused it"}."
             )
         }
-        val stored = try {
-            resolver.openInputStream(uri)?.use { it.readBytes() }
-        } catch (e: Exception) {
-            null
-        } ?: return DeliveryResult.Failed(
-            "The file was written but could not be read back. Check the destination before you use it."
-        )
-        if (stored.size != bytes.size || !stored.contentEquals(bytes)) {
-            return DeliveryResult.Failed(
-                "The selected file holds ${stored.size} byte(s) but ${bytes.size} were written. " +
-                    "It is not verified."
-            )
+        val stored = checkStored(uri, bytes, verifyStoredStream, verifyStored)
+        if (stored is Stored.Failed) {
+            return DeliveryResult.Failed(stored.message)
         }
-        verifyStored?.invoke(stored)?.let { issue ->
-            return DeliveryResult.Failed("The written ZIP did not pass its content check: $issue")
-        }
+        stored as Stored.Ok
         val storedName = SafSupport.displayName(resolver, uri) ?: suggestedName
         return DeliveryResult.Written(
             name = storedName,
             folder = SafSupport.locationLabel(uri),
-            size = stored.size.toLong(),
-            sha256 = Hashing.sha256(stored),
+            size = stored.size,
+            sha256 = stored.sha256,
             uri = uri.toString()
         )
+    }
+
+    private sealed interface Stored {
+        class Ok(val size: Long, val sha256: String) : Stored
+        class Failed(val message: String) : Stored
+    }
+
+    /**
+     * Reads [uri] back and checks it against the written [bytes]. With a byte callback the
+     * legacy in-memory compare runs (small tests); otherwise the file is read in chunks, so a
+     * large archive does not need a second full copy in the heap.
+     */
+    private fun checkStored(
+        uri: Uri,
+        bytes: ByteArray,
+        verifyStream: ((InputStream) -> String?)?,
+        verifyBytes: ((ByteArray) -> String?)?
+    ): Stored {
+        if (verifyBytes != null) {
+            val stored = try {
+                resolver.openInputStream(uri)?.use { it.readBytes() }
+            } catch (e: Exception) {
+                null
+            } ?: return Stored.Failed(
+                "The file was written but could not be read back. It is not verified."
+            )
+            if (stored.size != bytes.size || !stored.contentEquals(bytes)) {
+                return Stored.Failed(
+                    "The file holds ${stored.size} byte(s) but ${bytes.size} were written. " +
+                        "It is not verified."
+                )
+            }
+            verifyBytes.invoke(stored)?.let { issue ->
+                return Stored.Failed("The written ZIP did not pass its content check: $issue")
+            }
+            return Stored.Ok(stored.size.toLong(), Hashing.sha256(stored))
+        }
+
+        val expectedSha = Hashing.sha256(bytes)
+        val digest = MessageDigest.getInstance("SHA-256")
+        var size = 0L
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    if (n > 0) {
+                        size += n
+                        digest.update(buffer, 0, n)
+                    }
+                }
+            } ?: return Stored.Failed(
+                "The file was written but could not be read back. It is not verified."
+            )
+        } catch (e: Exception) {
+            return Stored.Failed(
+                "The file was written but could not be read back. It is not verified."
+            )
+        }
+        if (size != bytes.size.toLong()) {
+            return Stored.Failed(
+                "The selected file holds $size byte(s) but ${bytes.size} were written. " +
+                    "It is not verified."
+            )
+        }
+        val storedSha = Hashing.hex(digest.digest())
+        if (storedSha != expectedSha) {
+            return Stored.Failed(
+                "The file holds different bytes than were written. It is not verified."
+            )
+        }
+        if (verifyStream != null) {
+            val issue = try {
+                resolver.openInputStream(uri)?.use { input -> verifyStream.invoke(input) }
+                    ?: "the written file could not be opened again"
+            } catch (e: Exception) {
+                "the written ZIP could not be checked (${e.message ?: e.javaClass.simpleName})"
+            }
+            if (issue != null) {
+                return Stored.Failed("The written ZIP did not pass its content check: $issue")
+            }
+        }
+        return Stored.Ok(size, storedSha)
     }
 
     /** Display name of a document URI, or null when the provider does not answer. */

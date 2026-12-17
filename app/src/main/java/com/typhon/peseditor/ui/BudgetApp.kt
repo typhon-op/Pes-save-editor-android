@@ -60,6 +60,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -67,9 +69,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.typhon.peseditor.R
+import com.typhon.peseditor.i18n.AppLanguage
+import com.typhon.peseditor.i18n.LanguageState
+import com.typhon.peseditor.i18n.tr
 import com.typhon.peseditor.save.Currency
 import com.typhon.peseditor.save.MlBudget
 import com.typhon.peseditor.save.PesGame
@@ -102,9 +108,15 @@ fun TyphonRoot(
         val theme = LocalPalette.current
         // The theme sets the atmosphere; the selected game sets the accent.
         val pal = theme.copy(accent = appGame.accent)
+        val direction = if (LanguageState.language == AppLanguage.ARABIC) {
+            LayoutDirection.Rtl
+        } else {
+            LayoutDirection.Ltr
+        }
         CompositionLocalProvider(
             LocalPalette provides pal,
-            LocalGameAccent provides appGame.accent
+            LocalGameAccent provides appGame.accent,
+            LocalLayoutDirection provides direction
         ) {
         Box(Modifier.fillMaxSize().background(pal.background).testTag("variant_root_1")) {
             StadiumBackdrop()
@@ -208,7 +220,7 @@ fun TyphonRoot(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = pal.accent, strokeWidth = 2.dp)
                         Spacer(Modifier.height(12.dp))
-                        Text(label.uppercase(), style = MaterialTheme.typography.labelLarge, color = pal.text)
+                        LText(label.uppercase(), style = MaterialTheme.typography.labelLarge, color = pal.text)
                     }
                 }
             }
@@ -216,11 +228,11 @@ fun TyphonRoot(
             state.lastError?.let { error ->
                 AlertDialog(
                     onDismissRequest = { state.clearError() },
-                    title = { Text("Could not complete that action", color = pal.text) },
-                    text = { Text(error, color = pal.textMuted) },
+                    title = { LText("Could not complete that action", color = pal.text) },
+                    text = { LText(error, color = pal.textMuted) },
                     confirmButton = {
                         TextButton(onClick = { state.clearError() }) {
-                            Text("OK", color = pal.accent)
+                            LText("OK", color = pal.accent)
                         }
                     },
                     containerColor = pal.panel
@@ -230,9 +242,9 @@ fun TyphonRoot(
             if (state.confirmImport) {
                 AlertDialog(
                     onDismissRequest = { state.confirmImport = false },
-                    title = { Text("Replace the loaded save?", color = pal.text) },
+                    title = { LText("Replace the loaded save?", color = pal.text) },
                     text = {
-                        Text(
+                        LText(
                             "The loaded save has changes that are not exported. Importing another " +
                                 "save discards them.",
                             color = pal.textMuted
@@ -242,11 +254,11 @@ fun TyphonRoot(
                         TextButton(onClick = {
                             state.confirmImport = false
                             onImport()
-                        }) { Text("IMPORT", color = pal.accent) }
+                        }) { LText("IMPORT", color = pal.accent) }
                     },
                     dismissButton = {
                         TextButton(onClick = { state.confirmImport = false }) {
-                            Text("CANCEL", color = pal.textMuted)
+                            LText("CANCEL", color = pal.textMuted)
                         }
                     },
                     containerColor = pal.panel
@@ -256,9 +268,9 @@ fun TyphonRoot(
             state.collisionName?.let { existing ->
                 AlertDialog(
                     onDismissRequest = { state.cancelDelivery() },
-                    title = { Text("The file already exists", color = pal.text) },
+                    title = { LText("The file already exists", color = pal.text) },
                     text = {
-                        Text(
+                        LText(
                             "The folder you picked already holds $existing. Overwrite it, or " +
                                 "save the new file as ${state.collisionRename ?: "a new name"}?",
                             color = pal.textMuted
@@ -266,18 +278,18 @@ fun TyphonRoot(
                     },
                     confirmButton = {
                         TextButton(onClick = { state.confirmOverwrite() }) {
-                            Text("OVERWRITE", color = pal.accent)
+                            LText("OVERWRITE", color = pal.accent)
                         }
                     },
                     dismissButton = {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (state.collisionRename != null) {
                                 TextButton(onClick = { state.confirmRename() }) {
-                                    Text("RENAME", color = pal.accentAlt)
+                                    LText("RENAME", color = pal.accentAlt)
                                 }
                             }
                             TextButton(onClick = { state.cancelDelivery() }) {
-                                Text("CANCEL", color = pal.textMuted)
+                                LText("CANCEL", color = pal.textMuted)
                             }
                         }
                     },
@@ -289,8 +301,8 @@ fun TyphonRoot(
                 val result = state.updateResult
                 AlertDialog(
                     onDismissRequest = { state.updateDialog = false },
-                    title = { Text("Check for updates", color = pal.text) },
-                    text = { Text(updateMessage(result), color = pal.textMuted) },
+                    title = { LText("Check for updates", color = pal.text) },
+                    text = { LText(updateMessage(result), color = pal.textMuted) },
                     confirmButton = {
                         val release = when (result) {
                             is UpdateChecker.Result.Available -> result.release
@@ -302,16 +314,16 @@ fun TyphonRoot(
                                 TextButton(onClick = {
                                     state.updateDialog = false
                                     onOpenUrl(release.apkUrl)
-                                }) { Text("GET APK", color = pal.accent) }
+                                }) { LText("GET APK", color = pal.accent) }
                             }
                             if (release != null) {
                                 TextButton(onClick = {
                                     state.updateDialog = false
                                     onOpenUrl(release.pageUrl)
-                                }) { Text("RELEASE PAGE", color = pal.accent) }
+                                }) { LText("RELEASE PAGE", color = pal.accent) }
                             }
                             TextButton(onClick = { state.updateDialog = false }) {
-                                Text("CLOSE", color = pal.textMuted)
+                                LText("CLOSE", color = pal.textMuted)
                             }
                         }
                     },
@@ -403,7 +415,7 @@ private fun MatchdayHeader(
     )
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
+            LText(
                 "TYPHON",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
                 color = titleColor,
@@ -414,7 +426,7 @@ private fun MatchdayHeader(
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(
+                LText(
                     "${appGame.label} · ${appGame.subtitle.uppercase()}",
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontSize = if (portrait) 9.sp else 10.sp,
@@ -445,7 +457,7 @@ private fun MatchdayHeader(
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_github),
-                    contentDescription = "Open the project on GitHub",
+                    contentDescription = tr("Open the project on GitHub"),
                     tint = pal.text,
                     modifier = Modifier.size(20.dp)
                 )
@@ -485,7 +497,7 @@ private fun MatchdayHeader(
         if (!folder) {
             state.lastImportName?.let { name ->
                 Spacer(Modifier.height(4.dp))
-                Text(
+                LText(
                     "Last imported: $name" + (state.lastImportLocation?.let { " from $it" } ?: ""),
                     style = MaterialTheme.typography.labelSmall,
                     color = pal.textMuted
@@ -493,7 +505,7 @@ private fun MatchdayHeader(
             }
             state.lastDestination?.let { destination ->
                 Spacer(Modifier.height(2.dp))
-                Text(
+                LText(
                     "Last export destination: $destination",
                     style = MaterialTheme.typography.labelSmall,
                     color = pal.textMuted
@@ -506,11 +518,21 @@ private fun MatchdayHeader(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Chip("THEME", { state.themePanel = true }, accent = pal.accentAlt)
+            val context = LocalContext.current
             Chip(
                 if (state.updateBusy) "CHECKING…" else "CHECK FOR UPDATES",
                 { state.checkUpdates() },
                 accent = pal.textMuted,
                 enabled = !state.updateBusy
+            )
+            Chip(
+                if (LanguageState.language == AppLanguage.ARABIC) "English" else "العربية",
+                {
+                    LanguageState.toggle()
+                    LanguageState.save(context)
+                },
+                accent = pal.accent,
+                modifier = Modifier.testTag("language_button")
             )
         }
     }
@@ -530,7 +552,7 @@ internal fun KickoffCard(state: BudgetState, modifier: Modifier) {
             icon = FootballIcon.PITCH
         )
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "Ready for kickoff — import a ${state.game.label} save to unlock club finances.",
             style = MaterialTheme.typography.bodyMedium,
             color = pal.text
@@ -548,7 +570,7 @@ private fun LoadHint(state: BudgetState) {
     val hint = state.layout.valuesHint
     if (hint.isEmpty()) return
     Spacer(Modifier.height(6.dp))
-    Text(
+    LText(
         hint,
         style = MaterialTheme.typography.labelSmall,
         color = pal.textFaint
@@ -576,7 +598,7 @@ internal fun TransferCard(state: BudgetState, modifier: Modifier) {
         )
         LoadHint(state)
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "Enter the transfer budget you want in the game.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
@@ -597,10 +619,11 @@ internal fun TransferCard(state: BudgetState, modifier: Modifier) {
         NumberInput(
             label = "New transfer budget",
             value = state.transferDraft,
-            enabled = state.budgetsReadable,
-            onChange = { state.transferDraft = it },
+            enabled = false,
+            onChange = {},
             accent = pal.accent,
-            maxDigits = state.displayedMax.toString().length
+            maxDigits = state.displayedMax.toString().length,
+            fieldModifier = Modifier.testTag("transfer_budget_input")
         )
         Spacer(Modifier.height(6.dp))
         QuickChips(
@@ -609,7 +632,7 @@ internal fun TransferCard(state: BudgetState, modifier: Modifier) {
             enabled = state.budgetsReadable
         )
         Spacer(Modifier.height(6.dp))
-        Text(
+        LText(
             "Largest ${formatMoney(state.displayedMax)} · steps of ${formatMoney(state.displayedStep)}",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
@@ -670,7 +693,7 @@ internal fun SalaryCard(state: BudgetState, modifier: Modifier) {
         )
         LoadHint(state)
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "Set your target salary budget. Enter the salary the game shows now and the salary " +
                 "you want; Typhon works out the rest.",
             style = MaterialTheme.typography.bodySmall,
@@ -691,20 +714,22 @@ internal fun SalaryCard(state: BudgetState, modifier: Modifier) {
             NumberInput(
                 label = "Current Salary Budget shown in Master League",
                 value = state.salaryCurrentDraft,
-                enabled = state.budgetsReadable,
-                onChange = { state.salaryCurrentDraft = it },
+                enabled = false,
+                onChange = {},
                 accent = pal.accentAlt,
                 modifier = Modifier.weight(1f),
-                maxDigits = state.displayedMax.toString().length
+                maxDigits = state.displayedMax.toString().length,
+                fieldModifier = Modifier.testTag("salary_current_input")
             )
             NumberInput(
                 label = "New salary budget",
                 value = state.salaryNewDraft,
-                enabled = state.budgetsReadable,
-                onChange = { state.salaryNewDraft = it },
+                enabled = false,
+                onChange = {},
                 accent = pal.accentAlt,
                 modifier = Modifier.weight(1f),
-                maxDigits = state.displayedMax.toString().length
+                maxDigits = state.displayedMax.toString().length,
+                fieldModifier = Modifier.testTag("salary_new_input")
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -716,7 +741,7 @@ internal fun SalaryCard(state: BudgetState, modifier: Modifier) {
         )
         Spacer(Modifier.height(6.dp))
         val wages = state.wageBill()
-        Text(
+        LText(
             if (wages != null) {
                 "Wage bill implied: ${formatMoney(wages)}"
             } else {
@@ -779,7 +804,7 @@ internal fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
             icon = FootballIcon.WAGE
         )
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "The salary budget of ${state.game.label} was not located in the supplied saves, so " +
                 "the editor does not write it. A wrong salary cap would show a wrong value in the " +
                 "game. Transfer budget and focus points stay editable.",
@@ -787,7 +812,7 @@ internal fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
             color = pal.textMuted
         )
         Spacer(Modifier.height(6.dp))
-        Text(
+        LText(
             "Needed: one more ${state.game.label} save from the same career with the same squad " +
                 "and a salary budget the game shows, or a save where only the board's salary cap " +
                 "changed.",
@@ -799,6 +824,7 @@ internal fun SalaryNoticeCard(state: BudgetState, modifier: Modifier) {
 
 // ------------------------------------------------------------------ focus points
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FocusCard(state: BudgetState, modifier: Modifier) {
     val pal = LocalPalette.current
@@ -810,7 +836,7 @@ internal fun FocusCard(state: BudgetState, modifier: Modifier) {
             icon = FootballIcon.SAVE
         )
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "Set the focus points you want to have left to spend. The training areas and the " +
                 "rest of the player stay as they are.",
             style = MaterialTheme.typography.bodySmall,
@@ -832,19 +858,59 @@ internal fun FocusCard(state: BudgetState, modifier: Modifier) {
                 enabled = state.focusReadable,
                 onChange = { state.balDraft = it },
                 accent = pal.accentAlt,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                fieldModifier = Modifier.testTag("focus_points_input")
             )
             ActionButton(
-                "Undo",
+                "Max",
+                { state.maxFocusDraft() },
+                accent = pal.accentAlt,
+                compact = true,
+                enabled = state.focusReadable && state.busy == null
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        ActionButton(
+            "Apply Focus Points",
+            { state.applyFocusPoints() },
+            modifier = Modifier.fillMaxWidth(),
+            accent = pal.accentAlt,
+            filled = true,
+            compact = true,
+            enabled = state.focusReadable && state.busy == null,
+            glow = state.draftFocus() != null &&
+                state.draftFocus() != (state.balApplied ?: state.balOriginal),
+            icon = FootballIcon.SAVE
+        )
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ActionButton(
+                "Reset draft",
                 { state.undoFocusDraft() },
                 accent = pal.textMuted,
                 compact = true,
-                enabled = state.focusReadable,
+                enabled = state.focusReadable && state.busy == null,
                 icon = FootballIcon.UNDO
+            )
+            ActionButton(
+                "Undo",
+                { state.undoFocusPoints() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = state.canUndoFocus && state.busy == null,
+                icon = FootballIcon.UNDO
+            )
+            ActionButton(
+                "Revert",
+                { state.revertFocusPoints() },
+                accent = pal.textMuted,
+                compact = true,
+                enabled = state.focusRevertable && state.busy == null,
+                icon = FootballIcon.REVERT
             )
         }
         Spacer(Modifier.height(6.dp))
-        Text(
+        LText(
             when {
                 state.focusReadable ->
                     "Valid range 0 to ${state.focusMax}. Spent in the seven training areas: " +
@@ -872,17 +938,17 @@ internal fun StorageCard(state: BudgetState, pes13: Pes13State) {
         )
         Spacer(Modifier.height(8.dp))
         pes13.backupText?.let { backup ->
-            Text(backup, style = MaterialTheme.typography.bodySmall, color = pal.textMuted)
+            LText(backup, style = MaterialTheme.typography.bodySmall, color = pal.textMuted)
             Spacer(Modifier.height(6.dp))
         }
-        Text(
+        LText(
             "The editor keeps an original copy of each imported save, and the working session. " +
                 "Cleanup removes the old copies. The active save and the newest copy are always kept.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             if (state.storageSnapshots == 0 && state.storageBytes == 0L) {
                 "No stored files yet."
             } else {
@@ -893,7 +959,7 @@ internal fun StorageCard(state: BudgetState, pes13: Pes13State) {
         )
         state.storageNote?.let { note ->
             Spacer(Modifier.height(4.dp))
-            Text(note, style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
+            LText(note, style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
         }
         Spacer(Modifier.height(8.dp))
         ActionButton(
@@ -922,7 +988,7 @@ internal fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> U
             icon = FootballIcon.EXPORT
         )
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "File: ${summary.fileName}",
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
             color = pal.text,
@@ -930,17 +996,17 @@ internal fun ExportCard(state: BudgetState, onShare: () -> Unit, onOpen: () -> U
             overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(2.dp))
-        Text(
+        LText(
             "Location: ${summary.folder}/",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
-        Text(
+        LText(
             "Size: ${sizeText(summary.size)}",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
         )
-        Text(
+        LText(
             "SHA-256: ${summary.sha256}",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint,
@@ -972,7 +1038,7 @@ internal fun CurrencyLine(state: BudgetState) {
                 .border(1.dp, pal.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
-            Text(
+            LText(
                 currencyBadgeText(state.currency),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = pal.text,
@@ -980,7 +1046,7 @@ internal fun CurrencyLine(state: BudgetState) {
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text(
+        LText(
             state.currencySourceLabel,
             style = MaterialTheme.typography.labelSmall,
             color = pal.textMuted,
@@ -988,7 +1054,7 @@ internal fun CurrencyLine(state: BudgetState) {
         )
     }
     Spacer(Modifier.height(2.dp))
-    Text(
+    LText(
         "Currency: ${state.currencyLabel}",
         style = MaterialTheme.typography.labelSmall,
         color = pal.textFaint
@@ -1015,7 +1081,7 @@ private fun CurrencySelector(state: BudgetState) {
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text(
+        LText(
             "Your choice is saved for this game and used next time.",
             style = MaterialTheme.typography.labelSmall,
             color = pal.textFaint
@@ -1042,7 +1108,7 @@ internal fun BottomBar(state: BudgetState) {
     }
     Column(Modifier.imePadding()) {
         FrostedDock {
-            Text(
+            LText(
                 status,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (state.lastExport != null) pal.accent else pal.textMuted,
@@ -1132,7 +1198,7 @@ private fun ThemePanel(state: BudgetState) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text(
+            LText(
                 "Pitch Emerald is the default. Your choice is saved and used next time.",
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textFaint
@@ -1151,11 +1217,12 @@ private fun NumberInput(
     onChange: (String) -> Unit,
     accent: Color,
     modifier: Modifier = Modifier,
-    maxDigits: Int = 9
+    maxDigits: Int = 9,
+    fieldModifier: Modifier = Modifier
 ) {
     val pal = LocalPalette.current
     Column(modifier) {
-        Text(
+        LText(
             label.uppercase(),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = pal.textMuted,
@@ -1178,7 +1245,7 @@ private fun NumberInput(
             contentAlignment = Alignment.CenterStart
         ) {
             if (value.isEmpty()) {
-                Text(
+                LText(
                     "0",
                     style = TextStyle(color = pal.textFaint, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 )
@@ -1193,7 +1260,7 @@ private fun NumberInput(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 textStyle = TextStyle(color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold),
                 cursorBrush = SolidColor(accent),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().then(fieldModifier)
             )
         }
     }
@@ -1210,7 +1277,7 @@ private fun QuickChips(
 ) {
     val pal = LocalPalette.current
     Column {
-        Text(
+        LText(
             label,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
             color = pal.textFaint
@@ -1240,7 +1307,7 @@ private fun ValueStates(
     val pal = LocalPalette.current
     Column {
         if (!caption.isNullOrBlank()) {
-            Text(
+            LText(
                 caption.uppercase(),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = pal.textMuted
@@ -1268,7 +1335,7 @@ private fun StateValueRow(label: String, value: Long?, color: Color) {
             .padding(horizontal = 9.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
+        LText(
             label.uppercase(),
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
             color = pal.textFaint,

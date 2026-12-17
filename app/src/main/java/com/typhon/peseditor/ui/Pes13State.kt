@@ -676,6 +676,54 @@ class Pes13State(
         scheduleStateSave()
     }
 
+    /** The highest club value the game shows in the current currency. */
+    val maxClubDisplayed: Long
+        get() {
+            val maxReference = Pes13Save.MAX_CLUB_VALUE / Pes13Format.MONEY_SCALE
+            return if (currencyKnown) currency.displayOrNull(maxReference) ?: maxReference
+            else maxReference
+        }
+
+    /** Adds [delta] to the active GP draft, clamped to the verified maximum. Null means MAX. */
+    fun addToGp(delta: Long?) {
+        val path = activePath ?: return
+        val save = layout?.saves?.get(path) ?: return
+        if (save.gp == null) return
+        val current = gpDraft.trim().toLongOrNull() ?: 0L
+        val next = when {
+            delta == null -> Pes13Format.MAX_GP
+            delta < 0L -> current
+            current > Pes13Format.MAX_GP - delta -> Pes13Format.MAX_GP
+            else -> (current + delta).coerceAtMost(Pes13Format.MAX_GP)
+        }
+        draftGp(next.toString())
+    }
+
+    /** Adds [delta] to the active club value draft, clamped to the verified maximum. Null means MAX. */
+    fun addToClub(delta: Long?) {
+        val path = activePath ?: return
+        val save = layout?.saves?.get(path) ?: return
+        if (save.clubValue == null) return
+        val max = maxClubDisplayed
+        val current = clubDraft.trim().toLongOrNull() ?: 0L
+        val next = when {
+            delta == null -> max
+            delta < 0L -> current
+            current > max - delta -> max
+            else -> (current + delta).coerceAtMost(max)
+        }
+        draftClub(next.toString())
+    }
+
+    /** Sets one player value draft of the active career to the maximum, 99. */
+    fun maxAbility(index: Int) {
+        val path = activePath ?: return
+        val save = layout?.saves?.get(path) ?: return
+        if (save.kind != Pes13Kind.BECOME_A_LEGEND || save.abilityBlock == null) return
+        if (save.abilityValue(index) == null) return
+        draftAbility(index, Pes13Attributes.MAX_VALUE.toString())
+    }
+
     /** Adds 10 to one player value of the active Become a Legend career, capped at 99. */
     fun addTenToAbility(index: Int) {
         val path = activePath ?: return

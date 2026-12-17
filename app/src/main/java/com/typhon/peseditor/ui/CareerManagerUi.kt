@@ -1,5 +1,6 @@
 package com.typhon.peseditor.ui
 
+import com.typhon.peseditor.i18n.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,19 +61,19 @@ fun CareerManagerCard(state: BudgetState) {
         ) {
             Chip(
                 "ALL ML", { state.selectAllMasterLeague() }, accent = pal.accent, selected = false,
-                modifier = Modifier.semantics { contentDescription = "Select all Master League careers" }
+                modifier = Modifier.semantics { contentDescription = tr("Select all Master League careers") }
             )
             Chip(
                 "ALL BAL", { state.selectAllBecomeALegend() }, accent = pal.accentAlt, selected = false,
-                modifier = Modifier.semantics { contentDescription = "Select all Become a Legend careers" }
+                modifier = Modifier.semantics { contentDescription = tr("Select all Become a Legend careers") }
             )
             Chip(
                 "ALL", { state.selectAllCareers() }, accent = pal.accent, selected = false,
-                modifier = Modifier.semantics { contentDescription = "Select all careers" }
+                modifier = Modifier.semantics { contentDescription = tr("Select all careers") }
             )
             Chip(
                 "CLEAR SELECTION", { state.clearCareerSelection() }, accent = pal.textMuted, selected = false,
-                modifier = Modifier.semantics { contentDescription = "Clear career selection" }
+                modifier = Modifier.semantics { contentDescription = tr("Clear career selection") }
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -128,7 +129,7 @@ fun CareerManagerCard(state: BudgetState) {
                                 onValueChange = { checked -> state.setSelected(cs.id, checked) }
                             )
                             .semantics {
-                                contentDescription = selectLabel
+                                contentDescription = tr(selectLabel)
                                 stateDescription = if (cs.selected) "Selected" else "Not selected"
                             },
                         contentAlignment = Alignment.Center
@@ -146,7 +147,7 @@ fun CareerManagerCard(state: BudgetState) {
                             contentAlignment = Alignment.Center
                         ) {
                             if (cs.selected) {
-                                Text(
+                                LText(
                                     "✓",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     color = pal.accent
@@ -163,14 +164,14 @@ fun CareerManagerCard(state: BudgetState) {
                                 onClickLabel = "Edit ${cs.displayName}"
                             ) { state.setActiveCareer(cs.id) }
                     ) {
-                        Text(
+                        LText(
                             cs.displayName,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                             color = pal.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
+                        LText(
                             status,
                             style = MaterialTheme.typography.labelSmall,
                             color = pal.textMuted,
@@ -178,13 +179,13 @@ fun CareerManagerCard(state: BudgetState) {
                             overflow = TextOverflow.Ellipsis
                         )
                         if (marks.isNotEmpty()) {
-                            Text(
+                            LText(
                                 marks.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                 color = if (cs.error != null) pal.accentAlt else pal.accent,
                                 maxLines = 1,
                                 modifier = Modifier.semantics {
-                                    contentDescription = "Career status: " + marks.joinToString(", ")
+                                    contentDescription = tr("Career status: " + marks.joinToString(", "))
                                 }
                             )
                         }
@@ -201,7 +202,7 @@ fun CareerManagerCard(state: BudgetState) {
                 }
                 cs.error?.let { message ->
                     Spacer(Modifier.height(4.dp))
-                    Text(
+                    LText(
                         message,
                         style = MaterialTheme.typography.labelSmall,
                         color = pal.accentAlt
@@ -228,7 +229,7 @@ fun CareerManagerCard(state: BudgetState) {
         }
 
         Spacer(Modifier.height(8.dp))
-        Text(
+        LText(
             "PENDING CHANGES IN THE SELECTED CAREERS",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = pal.textMuted
@@ -236,7 +237,7 @@ fun CareerManagerCard(state: BudgetState) {
         Spacer(Modifier.height(4.dp))
         val review = state.reviewChanges()
         if (review.isEmpty()) {
-            Text(
+            LText(
                 if (state.selectedCount == 0) {
                     "No career is selected. Tick at least one career to apply changes."
                 } else {
@@ -247,7 +248,7 @@ fun CareerManagerCard(state: BudgetState) {
             )
         } else {
             for (row in review) {
-                Text(
+                LText(
                     "• ${row.displayName} (${row.slot}) · ${row.modeLabel}: ${row.summary}",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (row.valid) pal.text else pal.accentAlt
@@ -255,7 +256,7 @@ fun CareerManagerCard(state: BudgetState) {
                 Spacer(Modifier.height(2.dp))
             }
             Spacer(Modifier.height(2.dp))
-            Text(
+            LText(
                 "Review the list, then press SAVE CHANGES to apply every selected career in one " +
                     "batch. If any career fails, none of them is applied.",
                 style = MaterialTheme.typography.labelSmall,
@@ -291,19 +292,19 @@ fun Pes13CareerManagerCard(state: Pes13State) {
         ) {
             Chip(
                 "ALL ML", { state.selectAllMasterLeague() }, accent = pal.accent, selected = false,
-                modifier = Modifier.semantics { contentDescription = "Select all Master League careers" }
+                modifier = Modifier.semantics { contentDescription = tr("Select all Master League careers") }
             )
             Chip(
                 "ALL BAL", { state.selectAllBecomeALegend() }, accent = pal.accentAlt, selected = false,
-                modifier = Modifier.semantics { contentDescription = "Select all Become a Legend careers" }
+                modifier = Modifier.semantics { contentDescription = tr("Select all Become a Legend careers") }
             )
             Chip(
                 "ALL", { state.selectAllCareers() }, accent = pal.accent, selected = false,
-                modifier = Modifier.semantics { contentDescription = "Select all careers" }
+                modifier = Modifier.semantics { contentDescription = tr("Select all careers") }
             )
             Chip(
                 "CLEAR SELECTION", { state.clearCareerSelection() }, accent = pal.textMuted, selected = false,
-                modifier = Modifier.semantics { contentDescription = "Clear career selection" }
+                modifier = Modifier.semantics { contentDescription = tr("Clear career selection") }
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -357,8 +358,8 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                                 onValueChange = { checked -> state.setSelected(row.path, checked) }
                             )
                             .semantics {
-                                contentDescription = selectLabel
-                                stateDescription = if (row.selected) "Selected" else "Not selected"
+                                contentDescription = tr(selectLabel)
+                                stateDescription = if (row.selected) tr("Selected") else tr("Not selected")
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -375,7 +376,7 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                             contentAlignment = Alignment.Center
                         ) {
                             if (row.selected) {
-                                Text(
+                                LText(
                                     "✓",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     color = pal.accent
@@ -389,17 +390,17 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                             .weight(1f)
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = "Edit ${row.displayName}"
+                                onClickLabel = tr("Edit ${row.displayName}")
                             ) { state.setActive(row.path) }
                     ) {
-                        Text(
+                        LText(
                             row.displayName,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                             color = pal.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
+                        LText(
                             status,
                             style = MaterialTheme.typography.labelSmall,
                             color = pal.textMuted,
@@ -407,13 +408,13 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                             overflow = TextOverflow.Ellipsis
                         )
                         if (marks.isNotEmpty()) {
-                            Text(
+                            LText(
                                 marks.joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                 color = if (row.error != null) pal.accentAlt else pal.accent,
                                 maxLines = 1,
                                 modifier = Modifier.semantics {
-                                    contentDescription = "Career status: " + marks.joinToString(", ")
+                                    contentDescription = tr("Career status: " + marks.joinToString(", "))
                                 }
                             )
                         }
@@ -430,7 +431,7 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                 }
                 row.pendingSummary?.let { summary ->
                     Spacer(Modifier.height(4.dp))
-                    Text(
+                    LText(
                         "Pending: $summary",
                         style = MaterialTheme.typography.labelSmall,
                         color = pal.textMuted,
@@ -440,7 +441,7 @@ fun Pes13CareerManagerCard(state: Pes13State) {
                 }
                 row.error?.let { message ->
                     Spacer(Modifier.height(4.dp))
-                    Text(message, style = MaterialTheme.typography.labelSmall, color = pal.accentAlt)
+                    LText(message, style = MaterialTheme.typography.labelSmall, color = pal.accentAlt)
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -469,7 +470,7 @@ fun Pes13CareerManagerCard(state: Pes13State) {
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(
+        LText(
             "Tick the careers to change, edit the active career, then press SAVE CHANGES. " +
                 "Unselected careers stay byte-identical in the export.",
             style = MaterialTheme.typography.labelSmall,

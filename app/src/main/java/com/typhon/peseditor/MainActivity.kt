@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.typhon.peseditor.i18n.LanguageState.load(applicationContext)
         // The status bar stays visible: the window is laid out between the system bars, so no
         // content is drawn under the clock, the battery indicator or the charging icon. This
         // call also keeps that true on Android versions that default to edge-to-edge.

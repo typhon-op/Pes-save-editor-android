@@ -63,7 +63,7 @@ object CareerCatalog {
             if (pkg.backupCopy || pkg.nested) continue
             val mode = pkg.saveType
             if (mode !in CAREER_MODES) continue
-            val game = pkg.save.header.pesGame ?: continue
+            val game = pkg.header.pesGame ?: continue
             val slot = nativeSlot(pkg)
             val id = stableId(game, mode, slot)
             if (!seen.add(id)) continue

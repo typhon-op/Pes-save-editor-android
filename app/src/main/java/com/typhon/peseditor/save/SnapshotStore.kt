@@ -51,7 +51,9 @@ class SnapshotStore(root: File) {
         if (!file.isFile) return Status.MISSING
         if (expectedSize != null && file.length() != expectedSize) return Status.DAMAGED
         if (file.length() <= 0) return Status.DAMAGED
-        val actual = runCatching { Hashing.sha256(file.readBytes()) }.getOrNull() ?: return Status.DAMAGED
+        val actual = runCatching {
+            file.inputStream().use { Hashing.sha256(it) }
+        }.getOrNull() ?: return Status.DAMAGED
         return if (actual == id) Status.OK else Status.DAMAGED
     }
 

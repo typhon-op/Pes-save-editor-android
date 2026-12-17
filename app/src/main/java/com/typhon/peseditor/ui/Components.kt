@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,11 +47,61 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.typhon.peseditor.i18n.tr
 import kotlin.math.min
+
+/** Text that follows the selected app language (English or Arabic). */
+@Composable
+fun LText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    fontStyle: FontStyle? = null,
+    fontWeight: FontWeight? = null,
+    fontFamily: FontFamily? = null,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    textDecoration: TextDecoration? = null,
+    textAlign: TextAlign? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    overflow: TextOverflow = TextOverflow.Clip,
+    softWrap: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    style: TextStyle = LocalTextStyle.current
+) {
+    Text(
+        text = tr(text),
+        modifier = modifier,
+        color = color,
+        fontSize = fontSize,
+        fontStyle = fontStyle,
+        fontWeight = fontWeight,
+        fontFamily = fontFamily,
+        letterSpacing = letterSpacing,
+        textDecoration = textDecoration,
+        textAlign = textAlign,
+        lineHeight = lineHeight,
+        overflow = overflow,
+        softWrap = softWrap,
+        maxLines = maxLines,
+        minLines = minLines,
+        onTextLayout = onTextLayout,
+        style = style
+    )
+}
 
 /**
  * True when the device wants animations. It follows the system animator setting, so a phone with
@@ -393,14 +444,14 @@ fun SectionHeader(
         }
         Column(Modifier.weight(1f)) {
             Text(
-                title.uppercase(),
+                tr(title).uppercase(),
                 style = MaterialTheme.typography.labelLarge,
                 color = pal.text,
                 fontSize = 11.sp
             )
             if (subtitle != null) {
                 Text(
-                    subtitle,
+                    tr(subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = pal.textMuted,
                     maxLines = 2,
@@ -451,7 +502,7 @@ fun ActionButton(
             Spacer(Modifier.width(7.dp))
         }
         Text(
-            text.uppercase(),
+            tr(text).uppercase(),
             style = MaterialTheme.typography.labelLarge.copy(
                 fontSize = if (compact) 10.sp else 11.sp,
                 letterSpacing = if (compact) 0.9.sp else 1.2.sp
@@ -482,7 +533,7 @@ fun GameTab(game: AppGame, selected: Boolean, onClick: () -> Unit) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(if (selected) accent else pal.textFaint))
         Spacer(Modifier.width(6.dp))
         Text(
-            game.label,
+            tr(game.label),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
             color = if (selected) accent else pal.textMuted,
             maxLines = 1
@@ -499,7 +550,7 @@ fun AnimatedValueText(
     modifier: Modifier = Modifier
 ) {
     Crossfade(targetState = text, animationSpec = tween(220), label = "value") { shown ->
-        Text(shown, style = style, color = color, maxLines = 1, softWrap = false, modifier = modifier)
+        Text(tr(shown), style = style, color = color, maxLines = 1, softWrap = false, modifier = modifier)
     }
 }
 
@@ -524,7 +575,7 @@ fun Chip(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text,
+            tr(text),
             style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.sp,
@@ -571,7 +622,7 @@ fun StatusBadge(text: String, color: Color) {
         )
         Spacer(Modifier.width(6.dp))
         Text(
-            text,
+            tr(text),
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
             color = color,
             maxLines = 1
@@ -639,7 +690,7 @@ fun ThemeSwatch(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-            theme.name,
+            tr(theme.name),
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = if (selected) pal.text else pal.textMuted,
             maxLines = 1

@@ -2,6 +2,7 @@ package com.typhon.peseditor.save
 
 import android.content.Context
 import android.net.Uri
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,7 +48,7 @@ class SaveStore(private val context: Context) {
             when (outcome) {
                 is ImportOutcome.Native -> {
                     val pkg = outcome.backup.primary()
-                    "${pkg.save.header.gameLabel} - ${pkg.saveType.label} (${file.name})"
+                    "${pkg.header.gameLabel} - ${pkg.saveType.label} (${file.name})"
                 }
                 is ImportOutcome.Xbox ->
                     "${outcome.loaded.decoded.profile.displayName} - ${outcome.loaded.displayName.substringAfterLast('/')}"
@@ -56,7 +57,7 @@ class SaveStore(private val context: Context) {
 
     /** Short profile label used by the library list. */
     private fun describe(file: File): String? = when (val outcome = SaveImporter.import(file.readBytes(), file.name)) {
-        is ImportOutcome.Native -> outcome.backup.primary().save.header.gameLabel + " native backup"
+        is ImportOutcome.Native -> outcome.backup.primary().header.gameLabel + " native backup"
         is ImportOutcome.Xbox -> outcome.loaded.decoded.profile.displayName
     }
 
@@ -74,9 +75,51 @@ class SaveStore(private val context: Context) {
     /** Free bytes in private storage. Used for the pre-write checks. */
     fun usableBytes(): Long = context.filesDir.usableSpace
 
-    fun readUri(uri: Uri): ByteArray = context.contentResolver.openInputStream(uri).use { input ->
-        requireNotNull(input) { "The selected document could not be opened." }
-        input.readBytes()
+    fun readUri(uri: Uri): ByteArray {
+        // Size the buffer from the provider when possible, so a large archive is read with one
+        // allocation instead of repeated doubling copies.
+        val hint = runCatching {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+        }.getOrNull()?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt()
+        return context.contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "The selected document could not be opened." }
+            val out = ByteArrayOutputStream(hint ?: (64 * 1024))
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        }
+    }
+
+    /** Reads a local file with one pre-sized buffer, never by repeated array doubling. */
+    fun readFileBytes(file: File): ByteArray {
+        val size = file.length()
+        if (size in 0..Int.MAX_VALUE.toLong()) {
+            val data = ByteArray(size.toInt())
+            var offset = 0
+            file.inputStream().use { input ->
+                while (offset < data.size) {
+                    val n = input.read(data, offset, data.size - offset)
+                    if (n < 0) break
+                    offset += n
+                }
+            }
+            if (offset == data.size) return data
+            return data.copyOf(offset)
+        }
+        return file.inputStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        }
     }
 
     fun importBytes(bytes: ByteArray, name: String): File {
