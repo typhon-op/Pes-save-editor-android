@@ -16,12 +16,14 @@ class FakeFileSync : FileSyncEngine {
     var failWrite: ((File) -> Boolean)? = null
     var failReplace: ((File, File) -> Boolean)? = null
     var failSyncDirectory: ((File) -> Boolean)? = null
+    var beforeWrite: ((File) -> Unit)? = null
 
     val written = ArrayList<String>()
     val replaced = ArrayList<String>()
     val synced = ArrayList<String>()
 
     override fun writeDurable(file: File, bytes: ByteArray) {
+        beforeWrite?.invoke(file)
         if (failWrite?.invoke(file) == true) throw SaveException("injected write failure: ${file.name}")
         file.parentFile?.mkdirs()
         file.writeBytes(bytes)

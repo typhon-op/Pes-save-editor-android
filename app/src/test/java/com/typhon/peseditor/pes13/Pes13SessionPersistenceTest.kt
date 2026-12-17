@@ -91,28 +91,38 @@ class Pes13SessionPersistenceTest {
         awaitIdle(s)
         assertNull(s.lastError)
         assertNotNull(s.activeGp)
-        s.revertAll()
+        // The old save still holds unsaved working changes when the next save is imported.
+        assertTrue(s.hasUnsaved)
+        s.draftGp("54321")
         awaitIdle(s)
-        assertNull(s.lastError)
-        assertFalse(s.hasUnsaved)
 
+        // The second save has two ML files and two BL files, like the user's second folder.
         val otherFiles = listOf(
-            Pes13TreeFile("Pro Evolution Soccer 2013/save/ML01.bin", Pes13Fixtures.masterLeague(club = "OTHER CLUB", clubValue = 7_000_000_000L)),
-            Pes13TreeFile("Pro Evolution Soccer 2013/save/BL01.bin", Pes13Fixtures.becomeALegend()),
+            Pes13TreeFile(ml01, Pes13Fixtures.masterLeague(club = "OTHER CLUB", clubValue = 7_000_000_000L, gp = 111L)),
+            Pes13TreeFile(ml02, Pes13Fixtures.masterLeague(club = "OTHER CLUB 2", clubValue = 9_000_000_000L, gp = 222L)),
+            Pes13TreeFile(bl01, Pes13Fixtures.becomeALegend(gp = 333L)),
+            Pes13TreeFile(bl02, Pes13Fixtures.becomeALegend(gp = 444L)),
             Pes13TreeFile("Pro Evolution Soccer 2013/save/OPTION.bin", Pes13Fixtures.option())
         )
         s.importFolder(reader(otherFiles))
         awaitIdle(s)
         assertNull("second import failed: ${s.lastError}", s.lastError)
         assertEquals("KONAMI", s.sourceLabel)
-        assertEquals(2, s.careerRows().size)
+        assertEquals(4, s.careerRows().size)
         assertEquals(otherFiles.map { it.path }.sorted(), s.layout!!.saves.keys.toList().sorted())
         assertEquals("OTHER CLUB", s.layout!!.saves.getValue(ml01).header.club)
+        assertEquals(111L, s.layout!!.saves.getValue(ml01).gp)
+        assertEquals(222L, s.layout!!.saves.getValue(ml02).gp)
+        assertEquals(333L, s.layout!!.saves.getValue(bl01).gp)
+        assertEquals(444L, s.layout!!.saves.getValue(bl02).gp)
         assertTrue("no old applied edits may survive", s.session!!.editsFor(ml01).isEmpty)
         assertFalse(s.draftsPending)
+        assertFalse(s.hasUnsaved)
         assertEquals("", s.gpDraft)
         assertEquals("", s.clubDraft)
         assertTrue(s.session!!.editsFor(bl01).isEmpty)
+        assertTrue(s.session!!.editsFor(ml02).isEmpty)
+        assertTrue(s.session!!.editsFor(bl02).isEmpty)
     }
 
     @Test

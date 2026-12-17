@@ -147,6 +147,13 @@ class MasterLeagueIndependentBudgetTest {
         })
     }
 
+    /** PES 2018 archive with two independent Master League slots. */
+    private fun pes2018MultiArchive(): ByteArray {
+        var entries = entriesOf(pes2018Archive())
+        entries = duplicate(entries, "content/00000001/BL00000000/", "content/00000001/BL00000001/")
+        return buildZip(entries)
+    }
+
     private fun archiveFor(game: PesGame): ByteArray =
         if (game == PesGame.PES2017) pes2017Archive() else pes2018Archive()
 
@@ -408,7 +415,7 @@ class MasterLeagueIndependentBudgetTest {
         val cs = ml(state)
         val start = cs.originalValues!!
         state.setActiveCareer(cs.id)
-        state.transferDraft = (state.displayedStep + 1).toString()
+        state.transferDraft = (state.displayedMax + state.displayedStep).toString()
         save(state)
         val error = state.lastError
         assertNotNull(error)
@@ -430,7 +437,7 @@ class MasterLeagueIndependentBudgetTest {
         val format = MlBudget.forGame(game)
         state.setActiveCareer(cs.id)
         state.salaryCurrentDraft = state.shown(start.salaryCap - 20_000_000L).toString()
-        state.salaryNewDraft = (state.displayedStep + 1).toString()
+        state.salaryNewDraft = (state.displayedMax + state.displayedStep).toString()
         save(state)
         val error = state.lastError
         assertNotNull(error)
@@ -462,25 +469,119 @@ class MasterLeagueIndependentBudgetTest {
         invalidSalary(PesGame.PES2018)
 
     @Test
-    fun `pes 2017 gbp screenshot values fail on both edited fields without applying`() {
+    fun `pes 2017 gbp typed values round to storable values and apply`() {
         val state = openState(PesGame.PES2017, pes2017Archive())
         val cs = ml(state)
         state.selectCurrency(Currency.GBP)
         val start = cs.originalValues!!
         state.setActiveCareer(cs.id)
-        // The screenshot's two edited values: neither 20,000,000 is a multiple of 70.
+        // The screenshot's typed values are not multiples of 70, so they round to the nearest
+        // storable amount instead of being refused.
         state.transferDraft = "20000000"
         state.salaryCurrentDraft = state.shown(start.salaryCap - 20_000_000L).toString()
         state.salaryNewDraft = "20000000"
         save(state)
-        val error = state.lastError!!
-        assertTrue(error, error.contains("Transfer Budget is invalid for ${cs.displayName} (${cs.slot})"))
-        assertTrue(error, error.contains("Salary Budget is invalid for ${cs.displayName} (${cs.slot})"))
-        assertTrue(error, error.contains("multiple of 70"))
-        assertTrue(error, error.contains("up to ${state.displayedMax}"))
-        assertFalse(cs.applied)
-        assertNull(cs.working)
-        assertEquals(start, MlBudget.PES2017.read(cs.pkg.bytes))
+        assertNull("typed GBP values must be accepted: ${state.lastError}", state.lastError)
+        val roundedShown = 19_999_980L
+        val roundedUnits = Currency.GBP.units(roundedShown)!!
+        assertEquals(0L, roundedUnits % MlBudget.UNIT)
+        assertEquals(roundedUnits, cs.appliedValues!!.transfer)
+        val expectedCap = 20_000_000L + roundedUnits
+        assertEquals(expectedCap, cs.appliedValues!!.salaryCap)
+        val after = MlBudget.PES2017.read(cs.working!!)!!
+        assertEquals(roundedUnits, after.transfer)
+        assertEquals(expectedCap, after.salaryCap)
+        verifyExport(state, cs)
+    }
+
+    private fun typedNumberApply(game: PesGame) {
+        val state = openState(game, archiveFor(game))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val fmt = MlBudget.forGame(game)
+        state.setActiveCareer(cs.id)
+        val shownStart = state.shown(start.transfer)
+        // Adding 1 to a typed value must round to a storable value and save, not fail.
+        state.transferDraft = (shownStart + 1).toString()
+        state.applyTransferBudget()
+        await("typed transfer apply $game") {
+            state.busy == null && (cs.applied || state.lastError != null)
+        }
+        assertNull("$game typed transfer must be accepted: ${state.lastError}", state.lastError)
+        val roundedTransfer = start.transfer + MlBudget.UNIT
+        assertEquals(MlBudget.Values(roundedTransfer, start.salaryCap), cs.appliedValues)
+        assertEquals(roundedTransfer, fmt.read(cs.working!!)!!.transfer)
+
+        val wages = 20_000_000L
+        val currentShown = state.shown(start.salaryCap - wages)
+        state.salaryCurrentDraft = currentShown.toString()
+        state.salaryNewDraft = (currentShown + 1).toString()
+        state.applySalaryBudget()
+        await("typed salary apply $game") {
+            state.busy == null && (cs.appliedValues?.salaryCap == start.salaryCap + MlBudget.UNIT || state.lastError != null)
+        }
+        assertNull("$game typed salary must be accepted: ${state.lastError}", state.lastError)
+        val roundedCap = start.salaryCap + MlBudget.UNIT
+        assertEquals(MlBudget.Values(roundedTransfer, roundedCap), cs.appliedValues)
+        assertEquals(roundedCap, fmt.read(cs.working!!)!!.salaryCap)
+        verifyExport(state, cs)
+    }
+
+    @Test
+    fun `pes 2017 typed transfer and salary values apply and save`() = typedNumberApply(PesGame.PES2017)
+
+    @Test
+    fun `pes 2018 typed transfer and salary values apply and save`() = typedNumberApply(PesGame.PES2018)
+
+    @Test
+    fun `pes 2017 and pes 2018 typed 132678854 transfer saves rounded value`() {
+        for (game in PesGame.entries) {
+            val state = openState(game, archiveFor(game))
+            val cs = ml(state)
+            state.setActiveCareer(cs.id)
+            state.transferDraft = "132678854"
+            state.applyTransferBudget()
+            await("typed 132678854 apply $game") {
+                state.busy == null && (cs.applied || state.lastError != null)
+            }
+            assertNull("$game typed transfer must be accepted: ${state.lastError}", state.lastError)
+            val after = MlBudget.forGame(game).read(cs.working!!)!!
+            assertEquals(132_678_900L, after.transfer)
+            verifyExport(state, cs)
+        }
+    }
+
+    @Test
+    fun `pes 2017 and pes 2018 second import replaces the old save completely`() {
+        for (game in PesGame.entries) {
+            val root = tempRoot()
+            val state = openState(game, archiveFor(game), root)
+            val oldCareer = ml(state)
+            val start = oldCareer.originalValues!!
+            state.setActiveCareer(oldCareer.id)
+            state.transferDraft = state.shown(start.transfer + 5_000_000L).toString()
+            save(state)
+            assertNull(state.lastError)
+            assertTrue(state.hasUnsaved)
+
+            // Import a different save that has two Master League careers and one label change.
+            val second = if (game == PesGame.PES2017) pes2017MultiArchive() else pes2018MultiArchive()
+            val file = File(root, "second.zip")
+            file.writeBytes(second)
+            state.openFile(file)
+            await("second import $game") {
+                state.busy == null && (state.sourceName == "second.zip" || state.lastError != null)
+            }
+            assertNull("$game second import failed: ${state.lastError}", state.lastError)
+            assertEquals(2, state.careers.count { it.isMasterLeague })
+            assertTrue("the old career object must be gone", state.careers.none { it === oldCareer })
+            assertTrue("the new save must have no applied edits", state.careers.none { it.applied })
+            assertTrue("the new save must have no working copies", state.careers.none { it.working != null })
+            assertFalse("the new save must not be reported as modified", state.hasUnsaved)
+            val session = SessionStore(root).load() as SessionStore.Load.Ok
+            assertEquals(2, session.session.careers.size)
+            assertTrue(session.session.careers.none { it.applied })
+        }
     }
 
     // ------------------------------------------------------------------ independence
@@ -493,7 +594,7 @@ class MasterLeagueIndependentBudgetTest {
         state.selectCurrency(Currency.GBP)
         state.setActiveCareer(cs.id)
         // A malformed Transfer draft must not block a valid Salary edit.
-        state.transferDraft = "20000000"
+        state.transferDraft = "abc"
         enterSalary(state, cs, 20_000_000L, 5_000_000L)
         save(state)
         assertNull("salary-only save must ignore the bad transfer draft: ${state.lastError}", state.lastError)

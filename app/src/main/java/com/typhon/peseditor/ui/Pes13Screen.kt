@@ -39,7 +39,6 @@ import com.typhon.peseditor.pes13.Pes13Format
 import com.typhon.peseditor.pes13.Pes13Kind
 import com.typhon.peseditor.pes13.Pes13Layout
 import com.typhon.peseditor.pes13.Pes13Save
-import com.typhon.peseditor.saf.SafSupport
 import com.typhon.peseditor.save.Pes13Currency
 
 /**
@@ -98,12 +97,6 @@ private fun FolderCard(state: Pes13State) {
                 "Documents/KONAMI so the game finds it.",
             style = MaterialTheme.typography.bodySmall,
             color = pal.textMuted
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            SafSupport.ANDROID_DATA_NOTICE,
-            style = MaterialTheme.typography.labelSmall,
-            color = pal.textFaint
         )
         state.exportDestination?.let { destination ->
             Spacer(Modifier.height(4.dp))
@@ -227,6 +220,7 @@ private fun shownText(state: Pes13State, reference: Long?): String {
     return "${state.currency.symbol}${number(displayed)}"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MasterLeagueCard(state: Pes13State) {
     val pal = LocalPalette.current
@@ -297,10 +291,43 @@ private fun MasterLeagueCard(state: Pes13State) {
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textFaint
             )
+            Spacer(Modifier.height(8.dp))
+            val path = state.activePath
+            if (path != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionButton(
+                        "APPLY CLUB VALUE",
+                        { state.saveChanges() },
+                        accent = pal.accent,
+                        compact = true,
+                        filled = true,
+                        enabled = state.isLoaded && state.busy == null,
+                        icon = FootballIcon.SAVE
+                    )
+                    ActionButton(
+                        "UNDO CLUB",
+                        {
+                            if (state.activeDraftPending) state.undoCareerDrafts(path)
+                            else state.undoCareerLast(path)
+                        },
+                        accent = pal.textMuted,
+                        compact = true,
+                        enabled = state.activeDraftPending || state.canUndo
+                    )
+                    ActionButton(
+                        "REVERT CLUB",
+                        { state.revertCareer(path) },
+                        accent = pal.textMuted,
+                        compact = true,
+                        enabled = state.activeClubApplied || state.activeDraftPending
+                    )
+                }
+            }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LegendCard(state: Pes13State) {
     val pal = LocalPalette.current
@@ -367,11 +394,51 @@ private fun LegendCard(state: Pes13State) {
                         value = state.abilityDrafts[ability.index] ?: "",
                         enabled = state.isLoaded,
                         accent = pal.accentAlt,
-                        modifier = Modifier.width(96.dp),
+                        modifier = Modifier.width(80.dp),
                         placeholder = value.toString(),
                         onChange = { state.draftAbility(ability.index, it) }
                     )
+                    Spacer(Modifier.width(4.dp))
+                    ActionButton(
+                        "+10",
+                        { state.addTenToAbility(ability.index) },
+                        accent = pal.accentAlt,
+                        compact = true,
+                        enabled = state.isLoaded && state.busy == null
+                    )
                 }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        val path = state.activePath
+        if (path != null) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionButton(
+                    "APPLY PLAYER VALUES",
+                    { state.saveChanges() },
+                    accent = pal.accentAlt,
+                    compact = true,
+                    filled = true,
+                    enabled = state.isLoaded && state.busy == null,
+                    icon = FootballIcon.SAVE
+                )
+                ActionButton(
+                    "UNDO PLAYER",
+                    {
+                        if (state.activeDraftPending) state.undoCareerDrafts(path)
+                        else state.undoCareerLast(path)
+                    },
+                    accent = pal.textMuted,
+                    compact = true,
+                    enabled = state.activeDraftPending || state.canUndo
+                )
+                ActionButton(
+                    "REVERT PLAYER",
+                    { state.revertCareer(path) },
+                    accent = pal.textMuted,
+                    compact = true,
+                    enabled = state.activeAbilitiesApplied || state.activeDraftPending
+                )
             }
         }
     }

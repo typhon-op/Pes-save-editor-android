@@ -804,6 +804,28 @@ class BudgetState(
 
     private fun parse(text: String): Long? = text.trim().replace(",", "").toLongOrNull()
 
+    /**
+     * Rounds a typed displayed amount to the nearest value the game can store and show in the
+     * current currency. A typed change that would round back to [avoid] moves one step away
+     * from it, so a small edit like +1 still saves instead of being refused.
+     */
+    private fun roundedDisplayUnits(shown: Long, avoid: Long? = null): Long? {
+        if (shown < 0L || shown > displayedMax) return null
+        val step = displayedStep
+        if (step <= 0L) return null
+        val rem = shown % step
+        var rounded = when {
+            rem == 0L -> shown
+            rem >= (step + 1L) / 2L -> shown - rem + step
+            else -> shown - rem
+        }
+        if (avoid != null && rounded == avoid && shown != avoid) {
+            val next = if (shown > avoid) avoid + step else avoid - step
+            if (next in 0L..displayedMax) rounded = next
+        }
+        return rounded.takeIf { it in 0L..displayedMax }
+    }
+
     private fun budgetFor(cs: CareerState): BudgetFormat = MlBudget.forGame(cs.game)
 
     private fun focusFor(cs: CareerState): FocusFormat = BalFocus.forGame(cs.game)
@@ -813,7 +835,10 @@ class BudgetState(
     /** The transfer draft of one career as a value, or null when empty or unusable. */
     private fun draftTransferOf(cs: CareerState): Long? {
         val shown = parse(cs.transferDraft) ?: return null
-        val units = currency.units(shown) ?: return null
+        val base = cs.appliedValues ?: cs.originalValues
+        val baseShown = base?.transfer?.let { currency.displayOrNull(quantise(it)) }
+        val rounded = roundedDisplayUnits(shown, avoid = baseShown) ?: return null
+        val units = currency.units(rounded) ?: return null
         return units.takeIf { budgetFor(cs).storesExactly(it) }
     }
 
@@ -833,8 +858,10 @@ class BudgetState(
         val base = cs.appliedValues ?: cs.originalValues ?: return null
         val currentShown = parse(cs.salaryCurrentDraft) ?: return null
         val wantedShown = parse(cs.salaryNewDraft) ?: return null
-        val current = currency.units(currentShown) ?: return null
-        val wanted = currency.units(wantedShown) ?: return null
+        val currentRounded = roundedDisplayUnits(currentShown) ?: return null
+        val wantedRounded = roundedDisplayUnits(wantedShown, avoid = currentRounded) ?: return null
+        val current = currency.units(currentRounded) ?: return null
+        val wanted = currency.units(wantedRounded) ?: return null
         val fmt = budgetFor(cs)
         if (!fmt.storesExactly(current) || !fmt.storesExactly(wanted)) return null
         return fmt.capFor(base.salaryCap, current, wanted)
@@ -872,9 +899,7 @@ class BudgetState(
                 if (transferText != canonicalTransfer) {
                     val draftTransfer = draftTransferOf(cs)
                     if (draftTransfer != null && quantise(draftTransfer) != base.transfer) {
-                        val shown = parse(cs.transferDraft)?.let {
-                            currency.displayOrNull(currency.units(it) ?: 0L)
-                        }
+                        val shown = currency.displayOrNull(quantise(draftTransfer))
                         parts.add(
                             "Transfer budget: ${moneyText(shownBaseTransfer)} → ${moneyText(shown)}"
                         )
@@ -1375,6 +1400,9 @@ class BudgetState(
             val skipped: List<String>
         )
 
+        busy = "Preparing the save..."
+        var launched = false
+        try {
         val planned = ArrayList<Planned>()
         // Validate every selected career before anything is persisted. The first failure stops
         // the whole batch, so no career in it is reported as applied.
@@ -1395,7 +1423,6 @@ class BudgetState(
             return
         }
         val ticket = coordinator.ticket("save")
-        busy = "Saving changes"
         val plannedById = HashMap<String, Edit>()
         for (p in planned) plannedById[p.cs.id] = Edit(p.payload, p.values, p.focus, p.skipped)
         val records = sessionCareers(careers, plannedById)
@@ -1477,6 +1504,10 @@ class BudgetState(
             } finally {
                 busy = null
             }
+        }
+        launched = true
+        } finally {
+            if (!launched) busy = null
         }
     }
 

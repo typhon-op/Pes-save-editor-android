@@ -195,6 +195,12 @@ class Pes13State(
     val activeGpApplied: Boolean
         get() = activePath?.let { session?.isGpEdited(it) } == true
 
+    val activeClubApplied: Boolean
+        get() = activePath?.let { session?.isClubEdited(it) } == true
+
+    val activeAbilitiesApplied: Boolean
+        get() = activePath?.let { path -> session?.editsFor(path)?.abilities?.isNotEmpty() == true } == true
+
     val isLoaded: Boolean get() = session != null
     val hasChanges: Boolean get() = session?.hasChanges == true
 
@@ -373,10 +379,6 @@ class Pes13State(
     fun importFolder(reader: Pes13FolderReader) {
         if (busy != null) {
             lastError = "Another action is running. Nothing was imported."
-            return
-        }
-        if (hasUnsaved) {
-            lastError = "The loaded folder has changes that are not exported. Export or revert them first."
             return
         }
         val attempt = ++importAttempt
@@ -672,6 +674,20 @@ class Pes13State(
         scheduleStateSave()
     }
 
+    /** Adds 10 to one player value of the active Become a Legend career, capped at 99. */
+    fun addTenToAbility(index: Int) {
+        val path = activePath ?: return
+        val save = layout?.saves?.get(path) ?: return
+        if (save.kind != Pes13Kind.BECOME_A_LEGEND || save.abilityBlock == null) return
+        if (save.abilityValue(index) == null) return
+        val current = abilityDraftsByPath[path]?.get(index)?.trim()?.toIntOrNull()
+            ?: session?.editsFor(path)?.abilities?.get(index)
+            ?: save.abilityValue(index)
+            ?: return
+        val next = (current + 10).coerceIn(Pes13Attributes.MIN_VALUE, Pes13Attributes.MAX_VALUE)
+        draftAbility(index, next.toString())
+    }
+
     private class SaveResult(
         val outcome: Pes13SessionStore.Outcome?,
         val error: String?
@@ -702,6 +718,9 @@ class Pes13State(
         careerErrors = emptyMap()
         lastError = null
 
+        busy = "Preparing the save..."
+        var launched = false
+        try {
         val abilityOps = ArrayList<Pes13AbilityOp>()
         val clubOps = ArrayList<Pes13ClubOp>()
         val gpOps = ArrayList<Pes13GpOp>()
@@ -794,7 +813,6 @@ class Pes13State(
 
         val before = session.snapshot()
         val label = sourceLabel ?: layout.rootLabel
-        busy = "Saving changes"
         scope.launch {
             try {
                 val result = withContext(ioDispatcher) {
@@ -859,6 +877,10 @@ class Pes13State(
             } finally {
                 busy = null
             }
+        }
+        launched = true
+        } finally {
+            if (!launched) busy = null
         }
     }
 

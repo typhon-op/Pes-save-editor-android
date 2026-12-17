@@ -59,7 +59,6 @@ import com.typhon.peseditor.R
 import com.typhon.peseditor.save.Currency
 import com.typhon.peseditor.save.MlBudget
 import com.typhon.peseditor.save.PesGame
-import com.typhon.peseditor.saf.SafSupport
 
 /**
  * The whole app on one screen, in the night-match style: a stadium backdrop, a compact matchday
@@ -441,12 +440,6 @@ private fun MatchdayHeader(
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            SafSupport.ANDROID_DATA_NOTICE,
-            style = MaterialTheme.typography.labelSmall,
-            color = pal.textFaint
-        )
         Spacer(Modifier.height(6.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1194,62 +1187,12 @@ private fun ValueStates(
             )
             Spacer(Modifier.height(5.dp))
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // Three narrow columns cut the largest value off on a small phone, so those cards
-            // show one row per value instead. Nothing is ever truncated.
-            if (ValueMetrics.layoutFor(maxWidth.value) == ValueLayout.COLUMNS) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StateValue("Original", original, pal.textMuted, Modifier.weight(1f), accent)
-                    StateValue("Draft", draft, accent, Modifier.weight(1f), accent)
-                    StateValue("Applied", applied, pal.text, Modifier.weight(1f), accent)
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    StateValueRow("Original", original, pal.textMuted)
-                    StateValueRow("Draft", draft, accent)
-                    StateValueRow("Applied", applied, pal.text)
-                }
-            }
+        // Each value gets its own full-width line so a long number is always shown in full.
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            StateValueRow("Original", original, pal.textMuted)
+            StateValueRow("Draft", draft, accent)
+            StateValueRow("Applied", applied, pal.text)
         }
-    }
-}
-
-@Composable
-private fun StateValue(
-    label: String,
-    value: Long?,
-    color: Color,
-    modifier: Modifier,
-    accent: Color
-) {
-    val pal = LocalPalette.current
-    Column(
-        modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(pal.panelHigh.copy(alpha = 0.55f))
-            .border(1.dp, pal.border.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
-            .padding(horizontal = 7.dp, vertical = 6.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(if (label == "Draft") accent else pal.textFaint)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                label.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                color = pal.textFaint,
-                maxLines = 1
-            )
-        }
-        AnimatedValueText(
-            text = value?.let { formatMoney(it) } ?: "—",
-            color = color,
-            style = NumberStyle.copy(fontSize = ValueMetrics.COLUMN_FONT_SP.sp)
-        )
     }
 }
 
@@ -1259,6 +1202,7 @@ private fun StateValueRow(label: String, value: Long?, color: Color) {
     Row(
         Modifier
             .fillMaxWidth()
+            .testTag("value_row_${label.lowercase()}")
             .clip(RoundedCornerShape(9.dp))
             .background(pal.panelHigh.copy(alpha = 0.55f))
             .padding(horizontal = 9.dp, vertical = 6.dp),

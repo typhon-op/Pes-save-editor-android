@@ -17,6 +17,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -420,5 +422,27 @@ class BudgetStateTransactionTest {
         assertNull(state.lastError)
         assertTrue(state.modified)
         assertTrue(state.careers.all { it.applied })
+    }
+
+    @Test
+    fun `saveChanges shows the preparing message until the save is ready to export`() {
+        val root = tempRoot()
+        val sync = FakeFileSync()
+        val state = loaded(root, sessions = SessionStore(root, sync))
+        draftBoth(state)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        sync.beforeWrite = {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        state.saveChanges()
+        assertTrue("the save did not start writing", entered.await(5, TimeUnit.SECONDS))
+        assertEquals("Preparing the save...", state.busy)
+        assertFalse("Export must stay disabled while the save is preparing", state.canExport)
+        release.countDown()
+        await("save ready") { state.busy == null && state.modified }
+        assertNull(state.lastError)
+        assertTrue("Export must become available after the save", state.canExport)
     }
 }

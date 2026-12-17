@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -35,6 +36,7 @@ import com.typhon.peseditor.ui.VariantRoot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -255,6 +257,11 @@ class VariantUiTest {
         // 1. Opens without crash and shows this variant's own root and title.
         compose.onNodeWithTag("variant_root_$variant").assertExists()
         compose.onAllNodesWithText(expectedTitle(), substring = true).onFirst().assertExists()
+        assertTrue(
+            "the Android 11 picker notice must not be shown",
+            compose.onAllNodesWithText("Android 11 and newer", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
 
         // 2. Navigation: every page of this variant opens without crash.
         for (i in 0 until pageCount()) {
@@ -292,6 +299,14 @@ class VariantUiTest {
         }
         goToPage(financePage)
         compose.onAllNodesWithText("TRANSFER BUDGET", substring = true).onFirst().assertExists()
+        // Each of Original / Draft / Applied is on its own row and the long number shows in full.
+        for (row in listOf("original", "draft", "applied")) {
+            assertTrue(
+                "value row $row must exist",
+                compose.onAllNodesWithTag("value_row_$row").fetchSemanticsNodes().isNotEmpty()
+            )
+        }
+        compose.onAllNodesWithText("%,d".format(state.shown(start!!.transfer))).onFirst().assertExists()
         state.setActiveCareer(ml.id)
         val newTransfer = start!!.transfer + 5_000_000L
         state.transferDraft = state.shown(newTransfer).toString()
@@ -340,6 +355,11 @@ class VariantUiTest {
         clickText("IMPORT FOLDER")
         waitFor("PES 2013 folder loaded") { pes13.isLoaded || pes13.lastError != null }
         assertNull("PES 2013 import failed: ${pes13.lastError}", pes13.lastError)
+        assertTrue(
+            "the Android 11 notice must not be shown in the PES 2013 folder card",
+            compose.onAllNodesWithText("Android 11 and newer", substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         assertEquals(4, pes13.layout!!.saves.count { it.value.kind == com.typhon.peseditor.pes13.Pes13Kind.MASTER_LEAGUE || it.value.kind == com.typhon.peseditor.pes13.Pes13Kind.BECOME_A_LEGEND })
         if (variant == 5) goToPage(1)
         val path = "Pro Evolution Soccer 2013/save/ML01.bin"
@@ -356,6 +376,74 @@ class VariantUiTest {
         assertEquals(777_777L, pes13.activeGp)
         assertEquals(777_777L, Pes13Save.parse(Pes13Crypt.decrypt(pes13.session!!.workingFiles().getValue(path)), "ML01.bin").gp)
 
+        // Club Value has the same Apply, Undo and Revert controls as GP.
+        pes13.selectCurrency(com.typhon.peseditor.save.Pes13Currency.EUR)
+        pes13.setActive(path)
+        pes13.draftClub("250000000")
+        ui()
+        for (label in listOf("APPLY CLUB VALUE", "UNDO CLUB", "REVERT CLUB")) {
+            assertTrue(
+                "$label button must exist",
+                compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            )
+        }
+        clickText("APPLY CLUB VALUE", scroll = true)
+        waitFor("PES 2013 club value applied") {
+            pes13.busy == null && (pes13.session?.isClubEdited(path) == true || pes13.lastError != null)
+        }
+        assertNull("PES 2013 club apply failed: ${pes13.lastError}", pes13.lastError)
+        assertEquals(25_000_000_000L, pes13.session!!.editsFor(path).clubValue)
+        assertEquals(
+            25_000_000_000L,
+            Pes13Save.parse(
+                Pes13Crypt.decrypt(pes13.session!!.workingFiles().getValue(path)),
+                "ML01.bin"
+            ).clubValue
+        )
+        clickText("UNDO CLUB", scroll = true)
+        waitFor("PES 2013 club value undone") {
+            pes13.busy == null && pes13.session?.isClubEdited(path) == false
+        }
+        assertNull("PES 2013 club undo failed: ${pes13.lastError}", pes13.lastError)
+        assertEquals(777_777L, pes13.session!!.editsFor(path).gp)
+        pes13.setActive(path)
+        pes13.draftClub("250000000")
+        ui()
+        clickText("APPLY CLUB VALUE", scroll = true)
+        waitFor("PES 2013 club value applied again") {
+            pes13.busy == null && (pes13.session?.isClubEdited(path) == true || pes13.lastError != null)
+        }
+        assertNull("PES 2013 second club apply failed: ${pes13.lastError}", pes13.lastError)
+
+        // Become a Legend player values have +10 and Apply, Undo and Revert controls.
+        val blPath = "Pro Evolution Soccer 2013/save/BL01.bin"
+        val blOriginal = pes13.layout!!.saves.getValue(blPath).abilityValue(0)!!
+        pes13.setActive(blPath)
+        ui()
+        for (label in listOf("APPLY PLAYER VALUES", "UNDO PLAYER", "REVERT PLAYER")) {
+            assertTrue(
+                "$label button must exist",
+                compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty()
+            )
+        }
+        clickText("+10", scroll = true)
+        val blBumped = (blOriginal + 10).coerceAtMost(99)
+        assertEquals(blBumped.toString(), pes13.abilityDrafts[0])
+        clickText("APPLY PLAYER VALUES", scroll = true)
+        waitFor("PES 2013 player value applied") {
+            pes13.busy == null &&
+                (pes13.session?.editsFor(blPath)?.abilities?.isNotEmpty() == true || pes13.lastError != null)
+        }
+        assertNull("PES 2013 player apply failed: ${pes13.lastError}", pes13.lastError)
+        assertEquals(blBumped, pes13.session!!.editsFor(blPath).abilities[0])
+        assertEquals(
+            blBumped,
+            Pes13Save.parse(
+                Pes13Crypt.decrypt(pes13.session!!.workingFiles().getValue(blPath)),
+                "BL01.bin"
+            ).abilityValue(0)
+        )
+
         // 9. Export the folder through the UI button and re-import it.
         if (variant == 5) goToPage(0)
         clickText("EXPORT FOLDER")
@@ -369,6 +457,8 @@ class VariantUiTest {
         val reimported = Pes13Detect.detect(exported, "Download")
         assertEquals(777_777L, reimported.saves.getValue(path).gp)
         assertEquals(777_777L, Pes13Format.readU32(Pes13Crypt.decrypt(File(p13Out, "KONAMI/$path").readBytes()), Pes13Format.GP_OFFSET))
+        assertEquals(25_000_000_000L, reimported.saves.getValue(path).clubValue)
+        assertEquals(blBumped, reimported.saves.getValue(blPath).abilityValue(0))
         // Original user folder is untouched.
         assertEquals(300L, Pes13Detect.detect(LocalFolder(File(savesDir, "KONAMI"), "KONAMI").readAll(), "KONAMI").saves.getValue(path).gp)
     }
