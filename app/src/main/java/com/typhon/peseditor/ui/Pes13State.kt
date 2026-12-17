@@ -120,7 +120,9 @@ class Pes13State(
     fun shown(reference: Long): Long? = currency.displayOrNull(reference)
 
     /** The Euro-reference value for a value the user typed as the game shows it. */
-    fun referenceOf(displayed: Long): Long? = currency.referenceOrNull(displayed)
+    fun referenceOf(displayed: Long): Long? =
+        if (currency == Pes13Currency.UNKNOWN) displayed.takeIf { it >= 0L }
+        else currency.referenceOrNull(displayed)
     var layout by mutableStateOf<Pes13Layout?>(null)
         private set
 
@@ -382,7 +384,7 @@ class Pes13State(
             return
         }
         val attempt = ++importAttempt
-        run("Reading the folder") {
+        run("Importing save...") {
             val files = reader.readAll()
             if (attempt != importAttempt) return@run
             val layout = Pes13Detect.detect(files, reader.label)
@@ -764,7 +766,7 @@ class Pes13State(
                     return
                 }
                 val displayed = clubText.toLongOrNull()
-                val reference = displayed?.let { currency.referenceOrNull(it) }
+                val reference = displayed?.let { referenceOf(it) }
                 val stored = reference?.let {
                     try {
                         Math.multiplyExact(it, Pes13Format.MONEY_SCALE)

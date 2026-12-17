@@ -1,6 +1,12 @@
 package com.typhon.peseditor.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -40,12 +46,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
@@ -59,6 +73,8 @@ import com.typhon.peseditor.R
 import com.typhon.peseditor.save.Currency
 import com.typhon.peseditor.save.MlBudget
 import com.typhon.peseditor.save.PesGame
+import kotlinx.coroutines.delay
+import kotlin.random.Random
 
 /**
  * The whole app on one screen, in the night-match style: a stadium backdrop, a compact matchday
@@ -352,12 +368,49 @@ private fun MatchdayHeader(
     val loaded = if (folder) pes13.isLoaded else state.isLoaded
     val unsaved = if (folder) pes13.hasUnsaved else state.hasUnsaved
     val status = TyphonStatus.of(loaded, unsaved)
+    // Subtle title motion: the colour fades between the theme colours, and at random the logo
+    // shrinks a little and grows back. graphicsLayer changes only the drawing, not the layout.
+    val titleScale = remember { Animatable(1f) }
+    var titleColorIndex by remember { mutableStateOf(0) }
+    val titlePalette = listOf(pal.accent, pal.accentAlt, pal.text)
+    val titleColor by animateColorAsState(
+        targetValue = titlePalette[titleColorIndex % titlePalette.size],
+        animationSpec = tween(durationMillis = 1400),
+        label = "typhonTitleColor"
+    )
+    LaunchedEffect(pal.accent, pal.accentAlt, pal.text) {
+        titleColorIndex = 0
+        while (true) {
+            delay(Random.nextLong(3500L, 6500L))
+            titleColorIndex += 1
+            titleScale.animateTo(0.93f, tween(durationMillis = 420))
+            titleScale.animateTo(1f, tween(durationMillis = 520))
+        }
+    }
+    // A thin glow ring just outside the GitHub button, pulsing on and off.
+    val glowTransition = rememberInfiniteTransition(label = "githubGlow")
+    val glowAlpha by glowTransition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 850), RepeatMode.Reverse),
+        label = "githubGlowAlpha"
+    )
+    val glowWidth by glowTransition.animateFloat(
+        initialValue = 1.2f,
+        targetValue = 2.8f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 850), RepeatMode.Reverse),
+        label = "githubGlowWidth"
+    )
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "TYPHON",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black),
-                color = pal.accent
+                color = titleColor,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = titleScale.value
+                    scaleY = titleScale.value
+                }
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -378,6 +431,13 @@ private fun MatchdayHeader(
             Box(
                 Modifier
                     .size(38.dp)
+                    .drawBehind {
+                        drawCircle(
+                            color = pal.accent.copy(alpha = glowAlpha),
+                            radius = size.minDimension / 2f + glowWidth.dp.toPx() / 2f,
+                            style = Stroke(width = glowWidth.dp.toPx())
+                        )
+                    }
                     .clip(CircleShape)
                     .border(1.dp, pal.border, CircleShape)
                     .clickable(onClick = onGithub),

@@ -469,24 +469,35 @@ class MasterLeagueIndependentBudgetTest {
         invalidSalary(PesGame.PES2018)
 
     @Test
-    fun `pes 2017 gbp typed values round to storable values and apply`() {
+    fun `pes 2017 gbp non storable typed values are refused and storable values apply`() {
         val state = openState(PesGame.PES2017, pes2017Archive())
         val cs = ml(state)
         state.selectCurrency(Currency.GBP)
         val start = cs.originalValues!!
         state.setActiveCareer(cs.id)
-        // The screenshot's typed values are not multiples of 70, so they round to the nearest
-        // storable amount instead of being refused.
+        // 20,000,000 is not a multiple of the 70 step in GBP, so it must be refused, not rounded.
         state.transferDraft = "20000000"
         state.salaryCurrentDraft = state.shown(start.salaryCap - 20_000_000L).toString()
         state.salaryNewDraft = "20000000"
         save(state)
-        assertNull("typed GBP values must be accepted: ${state.lastError}", state.lastError)
-        val roundedShown = 19_999_980L
-        val roundedUnits = Currency.GBP.units(roundedShown)!!
+        assertNotNull(state.lastError)
+        assertTrue(state.lastError!!.contains("multiple of 70"))
+        assertFalse(cs.applied)
+
+        // Storable GBP values apply and save exactly.
+        val storableShown = 19_999_980L
+        val roundedUnits = Currency.GBP.units(storableShown)!!
         assertEquals(0L, roundedUnits % MlBudget.UNIT)
+        val currentShown = state.shown(start.salaryCap - 20_000_000L)
+        state.clearError()
+        state.setActiveCareer(cs.id)
+        state.transferDraft = storableShown.toString()
+        state.salaryCurrentDraft = currentShown.toString()
+        state.salaryNewDraft = (currentShown + 3_500_000L).toString()
+        save(state)
+        assertNull("typed storable GBP values must be accepted: ${state.lastError}", state.lastError)
         assertEquals(roundedUnits, cs.appliedValues!!.transfer)
-        val expectedCap = 20_000_000L + roundedUnits
+        val expectedCap = start.salaryCap + 5_000_000L
         assertEquals(expectedCap, cs.appliedValues!!.salaryCap)
         val after = MlBudget.PES2017.read(cs.working!!)!!
         assertEquals(roundedUnits, after.transfer)
@@ -501,53 +512,95 @@ class MasterLeagueIndependentBudgetTest {
         val fmt = MlBudget.forGame(game)
         state.setActiveCareer(cs.id)
         val shownStart = state.shown(start.transfer)
-        // Adding 1 to a typed value must round to a storable value and save, not fail.
+        val step = state.displayedStep
+        // The save counts hundreds, so a typed +1 cannot be stored. It is refused with a clear
+        // reason and nothing is rounded or changed.
         state.transferDraft = (shownStart + 1).toString()
         state.applyTransferBudget()
-        await("typed transfer apply $game") {
+        await("typed +1 transfer refused $game") { state.busy == null && state.lastError != null }
+        assertTrue(
+            "$game +1 must give the store step: ${state.lastError}",
+            state.lastError!!.contains("multiple of $step") &&
+                state.lastError!!.contains("whole steps of $step")
+        )
+        assertFalse("a refused +1 must not change the save", cs.applied)
+        assertNull(cs.working)
+        assertEquals(start, fmt.read(cs.pkg.bytes))
+        state.clearError()
+
+        // The smallest storable change (+step) applies, saves and re-imports with the change.
+        val wantedTransfer = start.transfer + MlBudget.UNIT
+        state.transferDraft = (shownStart + step).toString()
+        state.applyTransferBudget()
+        await("typed +step transfer apply $game") {
             state.busy == null && (cs.applied || state.lastError != null)
         }
-        assertNull("$game typed transfer must be accepted: ${state.lastError}", state.lastError)
-        val roundedTransfer = start.transfer + MlBudget.UNIT
-        assertEquals(MlBudget.Values(roundedTransfer, start.salaryCap), cs.appliedValues)
-        assertEquals(roundedTransfer, fmt.read(cs.working!!)!!.transfer)
+        assertNull("$game typed +step transfer must be accepted: ${state.lastError}", state.lastError)
+        assertEquals(MlBudget.Values(wantedTransfer, start.salaryCap), cs.appliedValues)
+        assertEquals(wantedTransfer, fmt.read(cs.working!!)!!.transfer)
+        verifyExport(state, cs)
+        val exported = state.pendingExport!!.file.bytes
+        val reimported = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
+        assertEquals(wantedTransfer, fmt.read(reimported.packageFor(cs.pkg.dataPath)!!.bytes)!!.transfer)
 
+        // Salary Budget in the same games: +1 is refused for the same reason; +step saves.
         val wages = 20_000_000L
         val currentShown = state.shown(start.salaryCap - wages)
+        state.setActiveCareer(cs.id)
         state.salaryCurrentDraft = currentShown.toString()
         state.salaryNewDraft = (currentShown + 1).toString()
         state.applySalaryBudget()
-        await("typed salary apply $game") {
-            state.busy == null && (cs.appliedValues?.salaryCap == start.salaryCap + MlBudget.UNIT || state.lastError != null)
+        await("typed +1 salary refused $game") { state.busy == null && state.lastError != null }
+        assertTrue(
+            "$game salary +1 must give the store step: ${state.lastError}",
+            state.lastError!!.contains("whole steps of $step")
+        )
+        assertEquals(MlBudget.Values(wantedTransfer, start.salaryCap), cs.appliedValues)
+        state.clearError()
+
+        val wantedCap = start.salaryCap + MlBudget.UNIT
+        state.salaryCurrentDraft = currentShown.toString()
+        state.salaryNewDraft = (currentShown + step).toString()
+        state.applySalaryBudget()
+        await("typed +step salary apply $game") {
+            state.busy == null && (cs.appliedValues?.salaryCap == wantedCap || state.lastError != null)
         }
-        assertNull("$game typed salary must be accepted: ${state.lastError}", state.lastError)
-        val roundedCap = start.salaryCap + MlBudget.UNIT
-        assertEquals(MlBudget.Values(roundedTransfer, roundedCap), cs.appliedValues)
-        assertEquals(roundedCap, fmt.read(cs.working!!)!!.salaryCap)
+        assertNull("$game typed +step salary must be accepted: ${state.lastError}", state.lastError)
+        assertEquals(MlBudget.Values(wantedTransfer, wantedCap), cs.appliedValues)
+        assertEquals(wantedCap, fmt.read(cs.working!!)!!.salaryCap)
         verifyExport(state, cs)
+        val exported2 = state.pendingExport!!.file.bytes
+        val reimported2 = (SaveImporter.import(exported2, "export.zip") as ImportOutcome.Native).backup
+        val again = fmt.read(reimported2.packageFor(cs.pkg.dataPath)!!.bytes)!!
+        assertEquals(wantedTransfer, again.transfer)
+        assertEquals(wantedCap, again.salaryCap)
     }
 
     @Test
-    fun `pes 2017 typed transfer and salary values apply and save`() = typedNumberApply(PesGame.PES2017)
+    fun `pes 2017 +1 budget is refused and the smallest stored step round-trips`() = typedNumberApply(PesGame.PES2017)
 
     @Test
-    fun `pes 2018 typed transfer and salary values apply and save`() = typedNumberApply(PesGame.PES2018)
+    fun `pes 2018 +1 budget is refused and the smallest stored step round-trips`() = typedNumberApply(PesGame.PES2018)
 
     @Test
-    fun `pes 2017 and pes 2018 typed 132678854 transfer saves rounded value`() {
+    fun `pes 2017 and pes 2018 typed 132678854 transfer is refused without change`() {
         for (game in PesGame.entries) {
             val state = openState(game, archiveFor(game))
             val cs = ml(state)
+            val start = cs.originalValues!!
             state.setActiveCareer(cs.id)
             state.transferDraft = "132678854"
             state.applyTransferBudget()
             await("typed 132678854 apply $game") {
-                state.busy == null && (cs.applied || state.lastError != null)
+                state.busy == null && state.lastError != null
             }
-            assertNull("$game typed transfer must be accepted: ${state.lastError}", state.lastError)
-            val after = MlBudget.forGame(game).read(cs.working!!)!!
-            assertEquals(132_678_900L, after.transfer)
-            verifyExport(state, cs)
+            assertTrue(
+                "$game must explain the store step: ${state.lastError}",
+                state.lastError!!.contains("whole steps of 100")
+            )
+            assertFalse(cs.applied)
+            assertNull(cs.working)
+            assertEquals(start, MlBudget.forGame(game).read(cs.pkg.bytes))
         }
     }
 

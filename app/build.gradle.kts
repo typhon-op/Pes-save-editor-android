@@ -40,7 +40,7 @@ android {
                 dimension = "ui"
                 versionNameSuffix = "-UI%02d".format(index + 1)
                 buildConfigField("int", "VARIANT_ID", "${index + 1}")
-                manifestPlaceholders["appLabel"] = "TYphon $label"
+                manifestPlaceholders["appLabel"] = if (index == 0) "PES SAVE EDITOR" else "TYphon $label"
                 if (index > 0) {
                     applicationIdSuffix = ".${flavorName}"
                 }

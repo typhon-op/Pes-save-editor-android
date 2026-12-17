@@ -103,6 +103,28 @@ class Pes13EditingButtonsTest {
     }
 
     @Test
+    fun `club value accepts typed input before a currency is picked`() {
+        val root = tempRoot()
+        val s = loaded(root)
+        // Unknown currency is the default: the user types the Euro value the game shows.
+        assertFalse(s.currencyKnown)
+        s.setActive(ml01)
+        val typed = 312_500_000L
+        s.draftClub(typed.toString())
+        assertEquals(typed.toString(), s.clubDraft)
+        s.saveChanges()
+        awaitIdle(s)
+        assertNull(s.lastError)
+        assertTrue(s.activeClubApplied)
+        assertEquals(typed * Pes13Format.MONEY_SCALE, s.session!!.editsFor(ml01).clubValue)
+        val read = Pes13Save.parse(
+            Pes13Crypt.decrypt(s.session!!.workingFiles().getValue(ml01)),
+            "ML01.bin"
+        )
+        assertEquals(typed * Pes13Format.MONEY_SCALE, read.clubValue)
+    }
+
+    @Test
     fun `player plus 10 caps at 99 and apply undo revert update the saved values`() {
         val root = tempRoot()
         val s = loaded(root)

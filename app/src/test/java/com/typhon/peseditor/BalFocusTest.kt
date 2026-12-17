@@ -289,7 +289,7 @@ class BalFocusTest {
     }
 
     @Test
-    fun `the application display name is Pes save editor`() {
+    fun `the application display name is PES SAVE EDITOR`() {
         val candidates = listOf(
             File("src/main/res/values/strings.xml"),
             File("app/src/main/res/values/strings.xml")
@@ -297,7 +297,7 @@ class BalFocusTest {
         val file = candidates.firstOrNull { it.isFile }
             ?: throw AssertionError("strings.xml not found from ${File(".").absolutePath}")
         val text = file.readText()
-        assertTrue("app_name is not set to the new name in $file", text.contains(">Pes save editor<"))
+        assertTrue("app_name is not set to the new name in $file", text.contains(">PES SAVE EDITOR<"))
         assertFalse(text.contains("TYphon Save Editor"))
         assertEquals(1, Regex("<string name=\"app_name\"").findAll(text).count())
     }

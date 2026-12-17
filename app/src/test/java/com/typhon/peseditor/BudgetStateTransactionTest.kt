@@ -425,6 +425,36 @@ class BudgetStateTransactionTest {
     }
 
     @Test
+    fun `import shows the importing message and clears it when the import ends`() {
+        val root = tempRoot()
+        val sync = FakeFileSync()
+        val state = newState(root, sessions = SessionStore(root, sync))
+        val file = File(root, "mixed.zip")
+        file.writeBytes(mixedArchive())
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        sync.beforeWrite = {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        state.openFile(file)
+        assertTrue("the import did not start writing", entered.await(5, TimeUnit.SECONDS))
+        assertEquals("Importing save...", state.busy)
+        release.countDown()
+        awaitOpen(state)
+        assertNull("import failed: ${state.lastError}", state.lastError)
+        assertNull("the import progress message must be cleared", state.busy)
+        assertTrue(state.isLoaded)
+
+        // A failed import also clears the progress message.
+        val bad = File(root, "bad.zip")
+        bad.writeBytes(byteArrayOf(1, 2, 3))
+        state.openFile(bad)
+        await("failed import") { state.busy == null && state.lastError != null }
+        assertNull("the import progress message must be cleared after a failure", state.busy)
+    }
+
+    @Test
     fun `saveChanges shows the preparing message until the save is ready to export`() {
         val root = tempRoot()
         val sync = FakeFileSync()

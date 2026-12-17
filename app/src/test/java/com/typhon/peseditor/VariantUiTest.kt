@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import com.typhon.peseditor.export.ExportArchiveBuilder
 import com.typhon.peseditor.pes13.LocalFolder
 import com.typhon.peseditor.pes13.Pes13Crypt
@@ -376,11 +377,14 @@ class VariantUiTest {
         assertEquals(777_777L, pes13.activeGp)
         assertEquals(777_777L, Pes13Save.parse(Pes13Crypt.decrypt(pes13.session!!.workingFiles().getValue(path)), "ML01.bin").gp)
 
-        // Club Value has the same Apply, Undo and Revert controls as GP.
-        pes13.selectCurrency(com.typhon.peseditor.save.Pes13Currency.EUR)
+        // Club Value accepts typed input even before a currency is picked, and has the same
+        // Apply, Undo and Revert controls as GP.
         pes13.setActive(path)
-        pes13.draftClub("250000000")
         ui()
+        assertFalse("the PES 2013 currency must start unknown", pes13.currencyKnown)
+        compose.onNodeWithTag("p13_club_value_input").performScrollTo().performTextInput("250000000")
+        ui()
+        assertEquals("250000000", pes13.clubDraft)
         for (label in listOf("APPLY CLUB VALUE", "UNDO CLUB", "REVERT CLUB")) {
             assertTrue(
                 "$label button must exist",

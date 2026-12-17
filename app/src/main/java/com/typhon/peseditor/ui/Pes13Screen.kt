@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -272,12 +273,13 @@ private fun MasterLeagueCard(state: Pes13State) {
                     label = if (state.currencyKnown) {
                         "New club value (${state.currency.code})"
                     } else {
-                        "New club value"
+                        "New club value (Euro value)"
                     },
                     value = state.clubDraft,
-                    enabled = state.isLoaded && state.currencyKnown,
+                    enabled = state.isLoaded,
                     accent = pal.accent,
                     modifier = Modifier.weight(1f),
+                    fieldModifier = Modifier.testTag("p13_club_value_input"),
                     onChange = state::draftClub
                 )
             }
@@ -286,7 +288,7 @@ private fun MasterLeagueCard(state: Pes13State) {
                 if (state.currencyKnown) {
                     "Enter the club value you want in the game."
                 } else {
-                    "Select a currency above to enter the value the game shows."
+                    "Unknown currency: enter the Euro value the game shows."
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textFaint
@@ -637,6 +639,7 @@ private fun P13Input(
     accent: Color,
     modifier: Modifier = Modifier,
     placeholder: String = "0",
+    fieldModifier: Modifier = Modifier,
     onChange: (String) -> Unit
 ) {
     val pal = LocalPalette.current
@@ -675,7 +678,7 @@ private fun P13Input(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 textStyle = TextStyle(color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 cursorBrush = SolidColor(accent),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().then(fieldModifier)
             )
         }
     }

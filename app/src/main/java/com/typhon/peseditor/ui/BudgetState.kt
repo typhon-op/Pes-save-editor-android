@@ -343,7 +343,7 @@ class BudgetState(
             lastError = message
             return
         }
-        val wanted = quantise(draft)
+        val wanted = draft
         if (wanted == base.transfer) {
             cs.transferError = "Enter a different Transfer Budget before you apply."
             lastError = "${careerName(cs)}: ${cs.transferError}"
@@ -405,7 +405,7 @@ class BudgetState(
             lastError = message
             return
         }
-        val wantedCap = quantise(plannedCap)
+        val wantedCap = plannedCap
         if (wantedCap == base.salaryCap) {
             cs.salaryError = "Enter a different Salary Budget before you apply."
             lastError = "${careerName(cs)}: ${cs.salaryError}"
@@ -800,31 +800,7 @@ class BudgetState(
         return text.contains("not valid")
     }
 
-    private fun quantise(value: Long): Long = value / MlBudget.UNIT * MlBudget.UNIT
-
     private fun parse(text: String): Long? = text.trim().replace(",", "").toLongOrNull()
-
-    /**
-     * Rounds a typed displayed amount to the nearest value the game can store and show in the
-     * current currency. A typed change that would round back to [avoid] moves one step away
-     * from it, so a small edit like +1 still saves instead of being refused.
-     */
-    private fun roundedDisplayUnits(shown: Long, avoid: Long? = null): Long? {
-        if (shown < 0L || shown > displayedMax) return null
-        val step = displayedStep
-        if (step <= 0L) return null
-        val rem = shown % step
-        var rounded = when {
-            rem == 0L -> shown
-            rem >= (step + 1L) / 2L -> shown - rem + step
-            else -> shown - rem
-        }
-        if (avoid != null && rounded == avoid && shown != avoid) {
-            val next = if (shown > avoid) avoid + step else avoid - step
-            if (next in 0L..displayedMax) rounded = next
-        }
-        return rounded.takeIf { it in 0L..displayedMax }
-    }
 
     private fun budgetFor(cs: CareerState): BudgetFormat = MlBudget.forGame(cs.game)
 
@@ -835,10 +811,7 @@ class BudgetState(
     /** The transfer draft of one career as a value, or null when empty or unusable. */
     private fun draftTransferOf(cs: CareerState): Long? {
         val shown = parse(cs.transferDraft) ?: return null
-        val base = cs.appliedValues ?: cs.originalValues
-        val baseShown = base?.transfer?.let { currency.displayOrNull(quantise(it)) }
-        val rounded = roundedDisplayUnits(shown, avoid = baseShown) ?: return null
-        val units = currency.units(rounded) ?: return null
+        val units = currency.units(shown) ?: return null
         return units.takeIf { budgetFor(cs).storesExactly(it) }
     }
 
@@ -858,10 +831,8 @@ class BudgetState(
         val base = cs.appliedValues ?: cs.originalValues ?: return null
         val currentShown = parse(cs.salaryCurrentDraft) ?: return null
         val wantedShown = parse(cs.salaryNewDraft) ?: return null
-        val currentRounded = roundedDisplayUnits(currentShown) ?: return null
-        val wantedRounded = roundedDisplayUnits(wantedShown, avoid = currentRounded) ?: return null
-        val current = currency.units(currentRounded) ?: return null
-        val wanted = currency.units(wantedRounded) ?: return null
+        val current = currency.units(currentShown) ?: return null
+        val wanted = currency.units(wantedShown) ?: return null
         val fmt = budgetFor(cs)
         if (!fmt.storesExactly(current) || !fmt.storesExactly(wanted)) return null
         return fmt.capFor(base.salaryCap, current, wanted)
@@ -898,8 +869,8 @@ class BudgetState(
                 val canonicalTransfer = shownBaseTransfer?.toString().orEmpty()
                 if (transferText != canonicalTransfer) {
                     val draftTransfer = draftTransferOf(cs)
-                    if (draftTransfer != null && quantise(draftTransfer) != base.transfer) {
-                        val shown = currency.displayOrNull(quantise(draftTransfer))
+                    if (draftTransfer != null && draftTransfer != base.transfer) {
+                        val shown = currency.displayOrNull(draftTransfer)
                         parts.add(
                             "Transfer budget: ${moneyText(shownBaseTransfer)} → ${moneyText(shown)}"
                         )
@@ -911,7 +882,7 @@ class BudgetState(
                 val salaryDrafts = cs.salaryCurrentDraft.isNotBlank() || cs.salaryNewDraft.isNotBlank()
                 if (salaryDrafts) {
                     val cap = plannedCapOf(cs)
-                    if (cap != null && quantise(cap) != base.salaryCap) {
+                    if (cap != null && cap != base.salaryCap) {
                         parts.add(
                             "Salary cap: ${moneyText(currency.displayOrNull(base.salaryCap))} → " +
                                 moneyText(currency.displayOrNull(cap))
@@ -1051,7 +1022,7 @@ class BudgetState(
         }
         val ticket = coordinator.ticket("import")
         scope.launch {
-            busy = "Reading save"
+            busy = "Importing save..."
             try {
                 val bytes = withContext(Dispatchers.IO) { fileStore.readUri(uri) }
                 coordinator.execute(ticket) { generation ->
@@ -1075,7 +1046,7 @@ class BudgetState(
     fun openFile(file: File) {
         val ticket = coordinator.ticket("open")
         scope.launch {
-            busy = "Reading save"
+            busy = "Importing save..."
             try {
                 val bytes = withContext(Dispatchers.IO) { file.readBytes() }
                 coordinator.execute(ticket) { generation ->
@@ -1249,7 +1220,8 @@ class BudgetState(
 
     private fun transferInvalidMessage(cs: CareerState): String =
         "Transfer Budget is invalid for ${careerName(cs)}. Enter a transfer budget the game can show: " +
-            "a multiple of $displayedStep, up to $displayedMax ($currencyLabel)."
+            "a multiple of $displayedStep, up to $displayedMax ($currencyLabel). " +
+            "The save stores the budget in whole steps of $displayedStep, so a value between two steps cannot be stored."
 
     private fun salaryInvalidMessage(cs: CareerState, base: MlBudget.Values): String {
         val capShown = currency.displayOrNull(base.salaryCap)?.let { moneyText(it) } ?: "—"
@@ -1263,7 +1235,8 @@ class BudgetState(
                 "Enter the current Salary Budget the game shows now (0 to $capShown) and a new " +
                     "Salary Budget up to $displayedMax, in steps of $displayedStep."
         }
-        return "Salary Budget is invalid for ${careerName(cs)}. $detail ($currencyLabel)."
+        return "Salary Budget is invalid for ${careerName(cs)}. $detail ($currencyLabel). " +
+            "The save stores the budget in whole steps of $displayedStep, so a value between two steps cannot be stored."
     }
 
     private fun allowedBudgetRanges(fmt: BudgetFormat): List<IntRange> = buildList {
@@ -1313,10 +1286,8 @@ class BudgetState(
             salaryInvalidMessage(cs, base)
         } else null
 
-        val newTransfer = if (transferEdited && transferDraft != null) {
-            quantise(transferDraft)
-        } else base.transfer
-        val newCap = if (salaryEdited && plannedCap != null) quantise(plannedCap) else base.salaryCap
+        val newTransfer = if (transferEdited && transferDraft != null) transferDraft else base.transfer
+        val newCap = if (salaryEdited && plannedCap != null) plannedCap else base.salaryCap
         val transferChanged = transferEdited && transferDraft != null && newTransfer != base.transfer
         val salaryChanged = salaryEdited && plannedCap != null && newCap != base.salaryCap
 
