@@ -152,14 +152,14 @@ screen. The wage bill moves with the squad and is never stored: signing UZALHIN 
 shown budget by his salary of 132,000 and changed only his contract record (`0x963BB0`, u32 BE,
 salary ÷ 100, at contract record +0x2C). No word anywhere moved by 132,000 or by 1,320.
 
-The PES 2017 cap word `0x867980` is read as 117,725,600 in both committed saves, but the formula
-that connects it to the shown Salary Budget is **not verified** in the committed fixtures. The
-earlier notes above came from private saves that are not in this repository and cannot be re-run
-here. The editor therefore reads and displays the PES 2017 salary block but keeps manual salary
-editing locked; only the Transfer Budget is edited for PES 2017. The backend PES 2017 budget
-methods remain for the existing tests. PES 2017 is never assumed to use the PES 2018 formula.
-Manual salary editing is enabled only for PES 2018, where the cap formula was measured on the
-three committed saves.
+The PES 2017 cap word `0x867980` uses the same shown-salary formula as PES 2018:
+`Current Salary Budget = Salary Cap − Annual Salary` (player wages). The two main Arsenal saves in
+the supplied ZIP confirm the cap words 241,806,000 and 244,075,600 with Arsenal player wages of
+66,236,500. The backup save metadata names FC Barcelona (club 108); its cap is 7,076,000 and its
+player wages are 6,477,000, which gives a positive shown budget of 599,000. Manual salary editing
+is enabled for normal positive-budget PES 2017 saves and works for any managed club; negative
+current budgets are refused and never clamped to zero. The editor asks for the current
+in-game Salary Budget, writes only the cap word, and keeps the wage bill unchanged.
 
 ## PES 2017 Become a Legend focus points
 

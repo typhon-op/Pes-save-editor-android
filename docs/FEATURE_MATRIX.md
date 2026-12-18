@@ -64,7 +64,7 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | One byte written; area counters and pool untouched | Verified |
 | Session, backup and revert of a 2017 edit | Verified on the JVM (`Pes2017Test`) |
 | Salary cap `0x867980` reads 117,725,600 from both supplied saves | Verified on the two supplied saves |
-| Edit salary budget as cap − wages, range 0 – 999,999,900 | Backend verified on the two supplied saves; manual UI inputs locked because the PES 2017 shown-salary formula is not verified in committed fixtures |
+| Edit salary budget as cap − wages, range 0 – 999,999,900 | Enabled for positive-budget saves after the Arsenal save investigation; negative current budgets are refused, never clamped |
 | One word written; the transfer word and every other byte kept | Verified |
 | Salary edit survives export and re-import | Verified |
 | Damaged block refused instead of written | Verified |

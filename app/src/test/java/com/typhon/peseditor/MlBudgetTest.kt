@@ -80,6 +80,44 @@ class MlBudgetTest {
     }
 
     @Test
+    fun `PES 2017 salary cap arithmetic uses cap minus annual salary`() {
+        val cap = 241_806_000L
+        val annualSalary = 66_236_500L
+        val currentShown = cap - annualSalary
+        assertEquals(175_569_500L, currentShown)
+        assertEquals(cap + 5_000_000L, MlBudget.PES2017.capFor(cap, currentShown, currentShown + 5_000_000L))
+        assertEquals(cap - 2_000_000L, MlBudget.PES2017.capFor(cap, currentShown, currentShown - 2_000_000L))
+        assertEquals(annualSalary, MlBudget.PES2017.wages(cap, currentShown))
+
+        // A cap below the wage bill gives a negative current shown value: refuse it, never clamp.
+        val lowCap = 7_076_000L
+        assertNull(MlBudget.PES2017.wages(lowCap, -59_262_700L))
+        assertNull(MlBudget.PES2017.capFor(lowCap, -59_262_700L, 0L))
+        assertNull(MlBudget.PES2017.capFor(lowCap, -59_262_700L, 10_000_000L))
+        assertTrue(MlBudget.PES2017.salaryFormulaVerified)
+    }
+
+    @Test
+    fun `PES 2017 cap word is read and only the cap word is written`() {
+        val data = ByteArray(MlBudget.SALARY_OFFSET_2017 + 64)
+        put(data, MlBudget.TRANSFER_OFFSET_2017, 1_893_585L)
+        put(data, MlBudget.SALARY_OFFSET_2017, 2_418_060L)
+        for (gap in intArrayOf(-8, -4, 4, 8, 12, 16, 20)) {
+            put(data, MlBudget.TRANSFER_OFFSET_2017 + gap, 0L)
+        }
+        assertEquals(MlBudget.Values(189_358_500L, 241_806_000L), MlBudget.PES2017.read(data))
+        val before = data.copyOf()
+        assertTrue(MlBudget.PES2017.writeSalary(data, 246_806_000L))
+        val changed = data.indices.filter { data[it] != before[it] }
+        assertTrue(changed.all { it in MlBudget.SALARY_OFFSET_2017 until MlBudget.SALARY_OFFSET_2017 + 4 })
+
+        val untrusted = data.copyOf()
+        put(untrusted, MlBudget.TRANSFER_OFFSET_2017 + 8, 1L)
+        assertNull(MlBudget.PES2017.read(untrusted))
+        assertFalse(MlBudget.PES2017.writeSalary(untrusted, 246_806_000L))
+    }
+
+    @Test
     fun `edge cases are refused, never clamped`() {
         // Below the block, a huge value must fail, not wrap.
         assertFalse(MlBudget.write(blank(), -1L, 1_000_000L))

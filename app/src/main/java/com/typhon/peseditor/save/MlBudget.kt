@@ -33,6 +33,12 @@ package com.typhon.peseditor.save
  * The squad did not change in that step, so the cap rose by the whole bonus. Its wage bill stays
  * computed at load and is never stored: signing a youth player lowered the shown budget by his
  * salary and changed only his contract record.
+ *
+ * The two main Arsenal saves confirm the same formula: cap 241,806,000 and 244,075,600 minus
+ * Arsenal player wages 66,236,500 gives positive shown budgets. The formula is club-independent:
+ * the editor asks for the current in-game Salary Budget of whichever managed club the save
+ * metadata names. A save whose cap is below its wages has a negative shown budget; [BudgetFormat.capFor]
+ * rejects negative current values and never clamps them to zero.
  */
 object MlBudget {
 
@@ -81,7 +87,7 @@ object MlBudget {
         salaryOffset = SALARY_OFFSET_2017,
         unit = UNIT,
         max = MAX,
-        salaryFormulaVerified = false
+        salaryFormulaVerified = true
     )
 
     fun forGame(game: PesGame): BudgetFormat = if (game == PesGame.PES2017) PES2017 else PES2018

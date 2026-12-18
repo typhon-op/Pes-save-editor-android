@@ -124,6 +124,38 @@ class MasterLeagueIndependentBudgetTest {
         return buildZip(entries)
     }
 
+    /** One PES 2017 save with the measured Arsenal cap and transfer words. */
+    private fun pes2017PatchedArchive(capWord: Long, transferWord: Long): ByteArray =
+        buildZip(entriesOf(resource("/pes17/ml-s1.zip")).map { (name, data) ->
+            if (name == "saves/ML00000000/data.bin") {
+                val payload = data.copyOf()
+                MlBudget.put32(payload, MlBudget.TRANSFER_OFFSET_2017, transferWord)
+                MlBudget.put32(payload, MlBudget.SALARY_OFFSET_2017, capWord)
+                name to payload
+            } else name to data
+        })
+
+    /** Two PES 2017 Arsenal slots with the cap words from ML00000000 and ML00000001. */
+    private fun pes2017ArsenalMainArchive(): ByteArray {
+        var entries = entriesOf(resource("/pes17/ml-s1.zip")).map { (name, data) ->
+            if (name == "saves/ML00000000/data.bin") {
+                val payload = data.copyOf()
+                MlBudget.put32(payload, MlBudget.TRANSFER_OFFSET_2017, 1_893_585L)
+                MlBudget.put32(payload, MlBudget.SALARY_OFFSET_2017, 2_418_060L)
+                name to payload
+            } else name to data
+        }
+        entries = duplicate(entries, "saves/ML00000000/", "saves/ML00000001/")
+        return buildZip(entries.map { (name, data) ->
+            if (name == "saves/ML00000001/data.bin") {
+                val payload = data.copyOf()
+                MlBudget.put32(payload, MlBudget.TRANSFER_OFFSET_2017, 1_901_620L)
+                MlBudget.put32(payload, MlBudget.SALARY_OFFSET_2017, 2_440_756L)
+                name to payload
+            } else name to data
+        })
+    }
+
     /**
      * Derived PES 2018 Master League archive. Header, teams, staff, ZIP layout and metadata are
      * the supplied PES 2018 package; the save type and the two verified money words are set to
@@ -403,13 +435,117 @@ class MasterLeagueIndependentBudgetTest {
     fun `pes 2018 salary budget saves independently`() = salaryOnly(PesGame.PES2018)
 
     @Test
-    fun `manual salary input is enabled only when the shown-salary formula is verified`() {
+    fun `manual salary input is enabled for PES 2017 and PES 2018`() {
         val pes2017 = openState(PesGame.PES2017, pes2017Archive())
         val pes2018 = openState(PesGame.PES2018, pes2018Archive())
-        assertFalse("PES 2017 formula is not confirmed", pes2017.salaryManualInput)
+        assertTrue("PES 2017 formula is confirmed by the Arsenal saves", pes2017.salaryManualInput)
         assertTrue("PES 2018 formula is confirmed by three real saves", pes2018.salaryManualInput)
         assertTrue(pes2017.salarySupported)
         assertTrue(pes2018.salarySupported)
+    }
+
+    @Test
+    fun `pes 2017 Arsenal main saves calculate and apply the salary cap delta`() {
+        val state = openState(PesGame.PES2017, pes2017ArsenalMainArchive())
+        assertTrue(state.salaryManualInput)
+        val expected = mapOf(
+            "ML00000000" to Triple(241_806_000L, 189_358_500L, 175_569_500L),
+            "ML00000001" to Triple(244_075_600L, 190_162_000L, 177_839_100L)
+        )
+        for ((slot, values) in expected) {
+            val cs = state.careers.first { it.isMasterLeague && it.slot == slot }
+            val (cap, transfer, currentShown) = values
+            assertEquals(cap, cs.originalValues!!.salaryCap)
+            assertEquals(transfer, cs.originalValues!!.transfer)
+            assertEquals(cap - 66_236_500L, currentShown)
+            val delta = 5_000_000L
+            state.setActiveCareer(cs.id)
+            state.salaryCurrentDraft = state.shown(currentShown).toString()
+            state.salaryNewDraft = state.shown(currentShown + delta).toString()
+            assertEquals(state.shown(cap + delta), state.draftCap())
+            val before = cs.pkg.bytes.copyOf()
+            save(state)
+            assertNull("$slot salary save failed: ${state.lastError}", state.lastError)
+            assertEquals(MlBudget.Values(transfer, cap + delta), cs.appliedValues)
+            val changed = changedOffsets(before, cs.working!!)
+            assertTrue("$slot changed $changed", changed.isNotEmpty())
+            assertTrue(
+                "$slot changed bytes outside the salary cap: $changed",
+                changed.all { it in MlBudget.SALARY_OFFSET_2017 until MlBudget.SALARY_OFFSET_2017 + 4 }
+            )
+            assertEquals(cap + delta, MlBudget.PES2017.read(cs.working!!)!!.salaryCap)
+        }
+    }
+
+    @Test
+    fun `pes 2017 Arsenal salary current budget can be corrected before apply`() {
+        val state = openState(PesGame.PES2017, pes2017PatchedArchive(2_418_060L, 1_893_585L))
+        val cs = ml(state)
+        val cap = 241_806_000L
+        val annualSalary = 66_236_500L
+        val currentShown = cap - annualSalary
+        val delta = 5_000_000L
+        state.setActiveCareer(cs.id)
+
+        // A wrong current value changes the implied wage bill and the planned cap.
+        state.salaryCurrentDraft = state.shown(currentShown + 1_000_000L).toString()
+        state.salaryNewDraft = state.shown(currentShown + delta).toString()
+        assertEquals(state.shown(annualSalary - 1_000_000L), state.wageBill())
+        assertEquals(state.shown(cap + delta - 1_000_000L), state.draftCap())
+
+        // Correct it to the calculated Arsenal value, then confirm the delta.
+        state.salaryCurrentDraft = state.shown(currentShown).toString()
+        assertEquals(state.shown(annualSalary), state.wageBill())
+        assertEquals(state.shown(cap + delta), state.draftCap())
+        val before = cs.pkg.bytes.copyOf()
+        save(state)
+        assertNull(state.lastError)
+        assertEquals(MlBudget.Values(cs.originalValues!!.transfer, cap + delta), cs.appliedValues)
+        val changed = changedOffsets(before, cs.working!!)
+        assertTrue(changed.all { it in MlBudget.SALARY_OFFSET_2017 until MlBudget.SALARY_OFFSET_2017 + 4 })
+        verifyExport(state, cs)
+    }
+
+    @Test
+    fun `pes 2017 non-Arsenal club values edit without a hardcoded club`() {
+        // The packaged fixture metadata names FC BARCELONA; the salary path never reads club 101.
+        val state = openState(PesGame.PES2017, pes2017PatchedArchive(70_760L, 32_692L))
+        val cs = ml(state)
+        val cap = 7_076_000L
+        val annualSalary = 6_477_000L
+        val currentShown = 599_000L
+        assertEquals(cap - annualSalary, currentShown)
+        state.setActiveCareer(cs.id)
+        state.salaryCurrentDraft = state.shown(currentShown).toString()
+        state.salaryNewDraft = state.shown(currentShown + 1_000_000L).toString()
+        assertEquals(state.shown(annualSalary), state.wageBill())
+        assertEquals(state.shown(cap + 1_000_000L), state.draftCap())
+        save(state)
+        assertNull(state.lastError)
+        assertEquals(cap + 1_000_000L, cs.appliedValues!!.salaryCap)
+    }
+
+    @Test
+    fun `pes 2017 negative current budget is refused without clamping`() {
+        val state = openState(PesGame.PES2017, pes2017PatchedArchive(70_760L, 32_692L))
+        val cs = ml(state)
+        val start = cs.originalValues!!
+        val payload = cs.pkg.bytes.copyOf()
+        state.setActiveCareer(cs.id)
+        state.salaryCurrentDraft = "-59262700"
+        state.salaryNewDraft = "10000000"
+        assertNull(state.wageBill())
+        assertNull(state.draftCap())
+        state.applySalaryBudget()
+        await("negative budget refused") { state.busy == null && state.lastError != null }
+        val error = state.lastError
+        assertNotNull(error)
+        assertTrue("must name Salary Budget: $error", error!!.contains("Salary Budget is invalid"))
+        assertEquals("the negative draft must not be clamped", "-59262700", state.salaryCurrentDraft)
+        assertFalse(cs.applied)
+        assertNull(cs.working)
+        assertEquals(start, MlBudget.PES2017.read(cs.pkg.bytes))
+        assertTrue(payload.contentEquals(cs.pkg.bytes))
     }
 
     @Test
