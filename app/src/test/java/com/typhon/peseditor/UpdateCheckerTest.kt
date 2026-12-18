@@ -36,7 +36,7 @@ class UpdateCheckerTest {
     @Test
     fun `a release without metadata is never reported as an update`() {
         val body = """
-            {"tag_name":"v9.0","html_url":"https://github.com/typhon-op/Save-editor/releases/tag/v9.0",
+            {"tag_name":"v9.0","html_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/tag/v9.0",
              "assets":[{"name":"app.apk","browser_download_url":"https://example.com/app.apk"}]}
         """.trimIndent()
         val result = UpdateChecker.classify(body, "1.6.0-unsigned", 8)
@@ -52,10 +52,10 @@ class UpdateCheckerTest {
     }
 
     private val body = """
-        {"html_url":"https://github.com/typhon-op/Save-editor/releases/tag/v0.2",
+        {"html_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/tag/v0.2",
          "assets":[
-           {"name":"RELEASE.json","browser_download_url":"https://github.com/typhon-op/Save-editor/releases/download/v0.2/RELEASE.json"},
-           {"name":"app.apk","browser_download_url":"https://github.com/typhon-op/Save-editor/releases/download/v0.2/app.apk"}
+           {"name":"RELEASE.json","browser_download_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/download/v0.2/RELEASE.json"},
+           {"name":"app.apk","browser_download_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/download/v0.2/app.apk"}
          ]}
     """.trimIndent()
 
@@ -99,8 +99,8 @@ class UpdateCheckerTest {
         val bytes = ByteArray(10) { it.toByte() }
         val release = UpdateChecker.Release(
             name = "0.2", code = 10,
-            pageUrl = "https://github.com/typhon-op/Save-editor/releases/tag/v0.2",
-            apkUrl = "https://github.com/typhon-op/Save-editor/releases/download/v0.2/app.apk",
+            pageUrl = "https://github.com/typhon-op/Pes-save-editor-android/releases/tag/v0.2",
+            apkUrl = "https://github.com/typhon-op/Pes-save-editor-android/releases/download/v0.2/app.apk",
             apkName = "app.apk",
             apkSha256 = Hashing.sha256(bytes),
             apkSize = bytes.size.toLong()

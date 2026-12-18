@@ -78,7 +78,6 @@ android {
             initWith(getByName("release"))
             signingConfig = null
             matchingFallbacks += listOf("release")
-            versionNameSuffix = "-unsigned"
         }
     }
 

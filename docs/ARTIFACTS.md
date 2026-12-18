@@ -23,7 +23,7 @@ the private fixtures are absent and no device was used.
 
 | Link | Direct download |
 | --- | --- |
-| `https://github.com/typhon-op/Save-editor/raw/main/release/pes2018_ml_budget_editor_unsigned.apk` | Yes. This is the direct download. |
+| `https://github.com/typhon-op/Pes-save-editor-android/raw/main/release/pes2018_ml_budget_editor_unsigned.apk` | Yes. This is the direct download. |
 | `https://gofile.io/d/tbCNLjQy` | No. This is a public file page only. |
 
 The Gofile mirror is a public file page. It cannot give a cold direct download link: the store

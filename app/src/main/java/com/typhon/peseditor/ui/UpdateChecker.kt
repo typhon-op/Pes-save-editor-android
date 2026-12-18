@@ -18,8 +18,8 @@ import java.net.URL
  */
 object UpdateChecker {
 
-    const val REPO_URL = "https://github.com/typhon-op/Save-editor"
-    private const val API = "https://api.github.com/repos/typhon-op/Save-editor/releases/latest"
+    const val REPO_URL = "https://github.com/typhon-op/Pes-save-editor-android"
+    private const val API = "https://api.github.com/repos/typhon-op/Pes-save-editor-android/releases/latest"
     private const val PAGE_PREFIX = "$REPO_URL/releases/"
     private const val METADATA_ASSET = "RELEASE.json"
     private const val MAX_METADATA_BYTES = 64 * 1024

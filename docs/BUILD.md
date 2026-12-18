@@ -12,8 +12,8 @@
 ## Commands
 
 ```bash
-git clone https://github.com/typhon-op/Save-editor.git
-cd Save-editor
+git clone https://github.com/typhon-op/Pes-save-editor-android.git
+cd Pes-save-editor-android
 
 export JAVA_HOME=/path/to/jdk-17
 export ANDROID_HOME=/path/to/android-sdk
