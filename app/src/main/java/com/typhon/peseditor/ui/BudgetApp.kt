@@ -863,6 +863,7 @@ internal fun FocusCard(state: BudgetState, modifier: Modifier) {
                 value = state.balDraft,
                 enabled = state.focusReadable,
                 onChange = { state.balDraft = it },
+                readOnly = true,
                 accent = pal.accentAlt,
                 modifier = Modifier.weight(1f),
                 fieldModifier = Modifier.testTag("focus_points_input")
@@ -872,14 +873,15 @@ internal fun FocusCard(state: BudgetState, modifier: Modifier) {
                 { state.maxFocusDraft() },
                 accent = pal.accentAlt,
                 compact = true,
-                enabled = state.focusReadable && state.busy == null
+                enabled = state.focusReadable && state.busy == null,
+                modifier = Modifier.testTag("focus_points_max")
             )
         }
         Spacer(Modifier.height(8.dp))
         ActionButton(
             "Apply Focus Points",
             { state.applyFocusPoints() },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("focus_points_apply"),
             accent = pal.accentAlt,
             filled = true,
             compact = true,
@@ -1313,6 +1315,7 @@ private fun NumberInput(
     accent: Color,
     modifier: Modifier = Modifier,
     maxDigits: Int = 9,
+    readOnly: Boolean = false,
     fieldModifier: Modifier = Modifier
 ) {
     val pal = LocalPalette.current
@@ -1348,9 +1351,10 @@ private fun NumberInput(
             BasicTextField(
                 value = value,
                 onValueChange = { text ->
-                    if (enabled) onChange(text.filter { it.isDigit() }.take(maxDigits))
+                    if (enabled && !readOnly) onChange(text.filter { it.isDigit() }.take(maxDigits))
                 },
-                enabled = enabled,
+                enabled = enabled && !readOnly,
+                readOnly = readOnly,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 textStyle = TextStyle(color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold),

@@ -11,8 +11,8 @@ android {
         applicationId = "com.typhon.peseditor"
         minSdk = 29
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.2"
+        versionCode = 11
+        versionName = "0.1"
 
         // Pure Kotlin: no NDK, no native libraries. The generated APK therefore runs on
         // any ARMv8.0-A (and ARMv7) Android device without ARMv8.2/LSE requirements.
@@ -38,7 +38,8 @@ android {
         variants.forEachIndexed { index, (flavorName, label) ->
             create(flavorName) {
                 dimension = "ui"
-                versionNameSuffix = "-UI%02d".format(index + 1)
+                // UI 01 ships as the main app with the exact release version name.
+                versionNameSuffix = if (index == 0) "" else "-UI%02d".format(index + 1)
                 buildConfigField("int", "VARIANT_ID", "${index + 1}")
                 manifestPlaceholders["appLabel"] = if (index == 0) "PES SAVE EDITOR" else "TYphon $label"
                 if (index > 0) {

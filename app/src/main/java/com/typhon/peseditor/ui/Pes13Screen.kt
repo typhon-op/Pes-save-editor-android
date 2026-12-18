@@ -288,6 +288,7 @@ private fun MasterLeagueCard(state: Pes13State) {
                 ActionButton("+1K", { state.addToClub(1_000L) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_1k"))
                 ActionButton("+1M", { state.addToClub(1_000_000L) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_1m"))
                 ActionButton("+10M", { state.addToClub(10_000_000L) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_10m"))
+                ActionButton("+100M", { state.addToClub(100_000_000L) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_100m"))
                 ActionButton("MAX", { state.addToClub(null) }, accent = pal.accent, compact = true, enabled = state.isLoaded && state.busy == null, modifier = Modifier.testTag("p13_club_max"))
             }
             Spacer(Modifier.height(4.dp))
