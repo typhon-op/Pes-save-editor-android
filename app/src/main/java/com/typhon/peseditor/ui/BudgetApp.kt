@@ -211,6 +211,7 @@ fun TyphonRoot(
             }
 
             if (state.themePanel) ThemePanel(state)
+            if (state.languagePanel) LanguagePanel(state)
 
             state.busy?.let { label ->
                 Box(
@@ -526,11 +527,8 @@ private fun MatchdayHeader(
                 enabled = !state.updateBusy
             )
             Chip(
-                if (LanguageState.language == AppLanguage.ARABIC) "English" else "العربية",
-                {
-                    LanguageState.toggle()
-                    LanguageState.save(context)
-                },
+                "LANGUAGE",
+                { state.languagePanel = true },
                 accent = pal.accent,
                 modifier = Modifier.testTag("language_button")
             )
@@ -714,8 +712,8 @@ internal fun SalaryCard(state: BudgetState, modifier: Modifier) {
             NumberInput(
                 label = "Current Salary Budget shown in Master League",
                 value = state.salaryCurrentDraft,
-                enabled = false,
-                onChange = {},
+                enabled = state.budgetsReadable && state.salaryManualInput,
+                onChange = { state.salaryCurrentDraft = it },
                 accent = pal.accentAlt,
                 modifier = Modifier.weight(1f),
                 maxDigits = state.displayedMax.toString().length,
@@ -724,19 +722,27 @@ internal fun SalaryCard(state: BudgetState, modifier: Modifier) {
             NumberInput(
                 label = "New salary budget",
                 value = state.salaryNewDraft,
-                enabled = false,
-                onChange = {},
+                enabled = state.budgetsReadable && state.salaryManualInput,
+                onChange = { state.salaryNewDraft = it },
                 accent = pal.accentAlt,
                 modifier = Modifier.weight(1f),
                 maxDigits = state.displayedMax.toString().length,
                 fieldModifier = Modifier.testTag("salary_new_input")
             )
         }
+        if (!state.salaryManualInput) {
+            Spacer(Modifier.height(6.dp))
+            LText(
+                "Manual salary editing is locked for ${state.game.label}: the game's shown-salary formula is not verified yet. Only the Transfer Budget is edited.",
+                style = MaterialTheme.typography.labelSmall,
+                color = pal.textFaint
+            )
+        }
         Spacer(Modifier.height(6.dp))
         QuickChips(
             onChip = { state.quickFillSalary(it) },
             accent = pal.accentAlt,
-            enabled = state.budgetsReadable,
+            enabled = state.budgetsReadable && state.salaryManualInput,
             label = "Quick-fill the new salary budget"
         )
         Spacer(Modifier.height(6.dp))
@@ -758,7 +764,7 @@ internal fun SalaryCard(state: BudgetState, modifier: Modifier) {
             accent = pal.accentAlt,
             filled = true,
             compact = true,
-            enabled = state.budgetsReadable && state.salarySupported && state.busy == null,
+            enabled = state.budgetsReadable && state.salarySupported && state.salaryManualInput && state.busy == null,
             glow = state.salaryPending,
             icon = FootballIcon.SAVE
         )
@@ -1202,6 +1208,95 @@ private fun ThemePanel(state: BudgetState) {
                 "Pitch Emerald is the default. Your choice is saved and used next time.",
                 style = MaterialTheme.typography.labelSmall,
                 color = pal.textFaint
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------------ language panel
+
+@Composable
+private fun LanguagePanel(state: BudgetState) {
+    val pal = LocalPalette.current
+    val context = LocalContext.current
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(pal.background.copy(alpha = 0.7f))
+                .clickable { state.languagePanel = false }
+        )
+        GlassPanel(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+                .widthIn(max = 340.dp)
+                .heightIn(max = 440.dp)
+                .verticalScroll(rememberScrollState()),
+            accent = pal.accent,
+            glow = true
+        ) {
+            SectionHeader(
+                "Language",
+                "Choose the language of the app",
+                pal.accent,
+                icon = FootballIcon.NOTES
+            )
+            Spacer(Modifier.height(10.dp))
+            for (language in AppLanguage.entries) {
+                LanguageOption(
+                    language = language,
+                    selected = language == LanguageState.language,
+                    onClick = {
+                        LanguageState.set(language)
+                        LanguageState.save(context)
+                    }
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+            Spacer(Modifier.height(4.dp))
+            LText(
+                "Your language choice is saved and used next time.",
+                style = MaterialTheme.typography.labelSmall,
+                color = pal.textFaint
+            )
+        }
+    }
+}
+
+@Composable
+private fun LanguageOption(
+    language: AppLanguage,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val pal = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) pal.accent.copy(alpha = 0.18f) else pal.panelHigh)
+            .border(
+                1.dp,
+                if (selected) pal.accent else pal.border,
+                RoundedCornerShape(9.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .testTag("language_option_${language.code}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            language.nativeName,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = if (selected) pal.accent else pal.text
+        )
+        Spacer(Modifier.weight(1f))
+        if (selected) {
+            LText(
+                "SELECTED",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = pal.accent
             )
         }
     }

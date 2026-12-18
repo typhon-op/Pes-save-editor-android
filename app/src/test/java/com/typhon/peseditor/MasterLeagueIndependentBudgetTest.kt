@@ -403,6 +403,16 @@ class MasterLeagueIndependentBudgetTest {
     fun `pes 2018 salary budget saves independently`() = salaryOnly(PesGame.PES2018)
 
     @Test
+    fun `manual salary input is enabled only when the shown-salary formula is verified`() {
+        val pes2017 = openState(PesGame.PES2017, pes2017Archive())
+        val pes2018 = openState(PesGame.PES2018, pes2018Archive())
+        assertFalse("PES 2017 formula is not confirmed", pes2017.salaryManualInput)
+        assertTrue("PES 2018 formula is confirmed by three real saves", pes2018.salaryManualInput)
+        assertTrue(pes2017.salarySupported)
+        assertTrue(pes2018.salarySupported)
+    }
+
+    @Test
     fun `pes 2017 both budgets save together`() = bothBudgets(PesGame.PES2017)
 
     @Test

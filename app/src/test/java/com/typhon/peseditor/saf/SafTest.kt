@@ -334,6 +334,57 @@ class SafTest {
     }
 
     @Test
+    fun `create document export passes streaming content verification`() {
+        val saf = SafExport(context)
+        val target = provider.add("root", "Chosen.zip", "application/zip", ByteArray(0))
+        val bytes = zipBytes("PES2017_ML.zip", "save-data")
+        var checked = false
+        val result = saf.writeDocument(documentUri(target.id), "Chosen.zip", bytes, verifyStoredStream = { input ->
+            checked = true
+            val stored = input.readBytes()
+            if (stored.contentEquals(bytes)) null else "mismatch"
+        })
+        assertTrue("a valid stream check must report Written: $result", result is DeliveryResult.Written)
+        assertTrue(checked)
+        result as DeliveryResult.Written
+        assertEquals(bytes.size.toLong(), result.size)
+        assertEquals(Hashing.sha256(bytes), result.sha256)
+        assertTrue(bytes.contentEquals(target.file.readBytes()))
+    }
+
+    @Test
+    fun `create document export rejects a streaming content failure`() {
+        val saf = SafExport(context)
+        val target = provider.add("root", "Chosen.zip", "application/zip", ByteArray(0))
+        val result = saf.writeDocument(
+            documentUri(target.id),
+            "Chosen.zip",
+            zipBytes("a", "b"),
+            verifyStoredStream = { "bad CRC" }
+        )
+        assertTrue(result is DeliveryResult.Failed)
+        val message = (result as DeliveryResult.Failed).message
+        assertTrue(message, message.contains("content check") && message.contains("bad CRC"))
+    }
+
+    @Test
+    fun `folder export passes streaming content verification`() {
+        val saf = SafExport(context)
+        val bytes = zipBytes("save/MY01.bin", "hello")
+        val result = saf.write(
+            tree,
+            "PES2017_export.zip",
+            bytes,
+            overwrite = false,
+            verifyStoredStream = { input ->
+                val stored = input.readBytes()
+                if (stored.contentEquals(bytes)) null else "mismatch"
+            }
+        )
+        assertTrue("a valid folder stream check must report Written: $result", result is DeliveryResult.Written)
+    }
+
+    @Test
     fun `create document export fails when the stored bytes do not match`() {
         val saf = SafExport(context)
         val target = provider.add("root", "Chosen.zip", "application/zip", byteArrayOf(1, 2, 3))

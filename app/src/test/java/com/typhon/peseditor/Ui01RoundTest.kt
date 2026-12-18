@@ -81,15 +81,15 @@ class Ui01RoundTest {
         state.setActiveCareer(cs.id)
 
         assertEquals(0, state.balOriginal)
-        assertEquals(100, state.focusMax)
+        assertEquals(21, state.focusMax)
         state.maxFocusDraft()
-        assertEquals("100", state.balDraft)
+        assertEquals("21", state.balDraft)
         assertNull("Max must only change the draft", state.balApplied)
 
         state.applyFocusPoints()
-        await("focus applied") { state.busy == null && cs.appliedFocus == 100 }
+        await("focus applied") { state.busy == null && cs.appliedFocus == 21 }
         assertNull(state.lastError)
-        assertEquals(100, state.balApplied)
+        assertEquals(21, state.balApplied)
         assertTrue(state.canUndoFocus)
         assertTrue(state.focusRevertable)
 
@@ -101,7 +101,7 @@ class Ui01RoundTest {
 
         state.maxFocusDraft()
         state.applyFocusPoints()
-        await("focus applied again") { state.busy == null && cs.appliedFocus == 100 }
+        await("focus applied again") { state.busy == null && cs.appliedFocus == 21 }
         assertNull(state.lastError)
         state.revertFocusPoints()
         await("focus reverted") { state.busy == null && cs.appliedFocus == 0 }

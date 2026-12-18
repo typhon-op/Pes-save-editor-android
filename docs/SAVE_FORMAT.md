@@ -84,7 +84,7 @@ Focus points sit at `0xA3E461` in the Become a Legend `data.bin`. The word order
 the field is one unsigned byte.
 
 ```
-0xA3E458  7 × u8  points spent in the seven training areas, 0..3 each
+0xA3E458  7 × u8  points spent in the seven training areas, 0..6 each
 0xA3E45F  2 × u8  zero
 0xA3E461  u8      focus points left to spend, 0..21
 0xA3E462  u8      focus points in the pool, 21 in both verified saves
@@ -102,12 +102,14 @@ at `0xA3E461` is exactly the value the user reported for each save (0 and 21). W
 offset no other byte differs, and the 1.4 MB that follows the block is identical in both files.
 The offset is relative to the extracted `data.bin`, not to the ZIP.
 
-A block is trusted only when each area counter is 0..3, the two bytes before the focus byte are
-zero, and the pool byte is at least the points already spent. The editor accepts 0 to 100: the
-field is one unsigned byte, so it can hold 0..255, and 21 was the pool of these two saves, not a
-limit of the game. The editor writes `0xA3E461` and, only when the points left plus the points
-already spent no longer fit, the pool byte `0xA3E462` is raised to that sum. The block therefore
-always satisfies `focus + spent = pool`. No area counter is written.
+A block is trusted only when each area counter is 0..6, the two bytes before the focus byte are
+zero, the pool byte is at least the points already spent, and focus + spent fits one unsigned byte.
+The per-area limit is 6 (the game's `BAL_TRAINING` range), so allocated totals up to 42
+(7 × 6) are read, edited and exported; 21, 22, 40, 41 and 42 are covered by tests. The editor
+writes only `0xA3E461`, from 0 to 21. A stored unused value above 21 is read and preserved, but a
+write above 21 is refused. The pool byte `0xA3E462` is raised only when the points left plus the
+points already spent no longer fit. The block therefore always satisfies
+`focus + spent = pool` when written. No area counter is written.
 
 The 32-byte block at `0x30` differs between the two saves. It is not the SHA-256, SHA-1 or MD5 of
 the payload for any range tried here, so it is left exactly as imported, like the Master League
@@ -150,20 +152,19 @@ screen. The wage bill moves with the squad and is never stored: signing UZALHIN 
 shown budget by his salary of 132,000 and changed only his contract record (`0x963BB0`, u32 BE,
 salary ÷ 100, at contract record +0x2C). No word anywhere moved by 132,000 or by 1,320.
 
-So PES 2017 uses the same arithmetic as PES 2018:
-
-```
-wages  = cap - salary the game shows now
-newCap = wages + new salary you want
-```
-
-The editor writes `0x867980` only, and never writes the transfer word in the same step unless
-that value changed too.
+The PES 2017 cap word `0x867980` is read as 117,725,600 in both committed saves, but the formula
+that connects it to the shown Salary Budget is **not verified** in the committed fixtures. The
+earlier notes above came from private saves that are not in this repository and cannot be re-run
+here. The editor therefore reads and displays the PES 2017 salary block but keeps manual salary
+editing locked; only the Transfer Budget is edited for PES 2017. The backend PES 2017 budget
+methods remain for the existing tests. PES 2017 is never assumed to use the PES 2018 formula.
+Manual salary editing is enabled only for PES 2018, where the cap formula was measured on the
+three committed saves.
 
 ## PES 2017 Become a Legend focus points
 
 ```
-0x9BCBDC  7 bytes  points spent per training area   3 3 3 3 3 3 3   |  0 0 0 0 0 0 0
+0x9BCBDC  7 bytes  points spent per training area   0..6 each (0..42 total)
 0x9BCBE3  2 bytes  zero
 0x9BCBE5  u8       focus points left to spend       0               |  21
 0x9BCBE6  u8       focus points in the pool          21              |  21
@@ -171,8 +172,9 @@ that value changed too.
 
 Measured on the two supplied Neymar saves (F1, F2). Within ±0x100 of `0x9BCBE5` these eight
 bytes are the only differences, and 7 × 3 = 21 points are spent in F1 while F2 holds the whole
-pool. The pool byte reads 21 in both. The accepted range is 0 to 100, as in PES 2018, with the same
-pool rule.
+pool. The pool byte reads 21 in both. The same verified rules apply as in PES 2018: per-area maximum 6,
+allocated totals up to 42 read and preserve, unused points written only from 0 to 21, a stored
+unused value above 21 read and preserved, and a write above 21 refused.
 
 ## Currency
 

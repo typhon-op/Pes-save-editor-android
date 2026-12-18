@@ -135,17 +135,15 @@ class BalFocusTest {
 
     @Test
     fun `21 is editable and 22 50 99 and 100 are refused before export`() {
-        val backup = open("focus-21.zip")
+        val backup = open("focus-0.zip")
         val pkg = legend(backup)
         val start = BalFocus.read(pkg.bytes)!!
         val edited = pkg.bytes.copyOf()
-        // Start from 0 so the accepted 21 really changes the byte.
-        assertTrue(BalFocus.write(edited, 0))
         assertTrue(BalFocus.write(edited, 21))
         val read = BalFocus.read(edited)!!
         assertEquals(21, read.focusPoints)
-        assertEquals(0, read.allocated)
-        assertEquals(21, read.total)
+        assertEquals(21, read.allocated)
+        assertEquals(42, read.total)
         assertTrue(read.consistent)
         val expected = listOf(BalFocus.OFFSET, BalFocus.TOTAL_OFFSET)
         assertEquals(expected, changedOffsets(pkg.bytes, edited))
@@ -160,7 +158,7 @@ class BalFocusTest {
         val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
         val rebuilt = again.packageFor(pkg.dataPath)!!
         assertEquals(21, BalFocus.read(rebuilt.bytes)!!.focusPoints)
-        assertEquals(21, BalFocus.read(rebuilt.bytes)!!.total)
+        assertEquals(42, BalFocus.read(rebuilt.bytes)!!.total)
         assertEquals(expected, changedOffsets(pkg.bytes, rebuilt.bytes))
         assertEquals(start.allocated, BalFocus.read(rebuilt.bytes)!!.allocated)
     }

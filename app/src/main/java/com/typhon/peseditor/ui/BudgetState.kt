@@ -173,6 +173,9 @@ class BudgetState(
     /** True when this game's salary cap word was measured on real saves. */
     val salarySupported: Boolean get() = budget.salarySupported
 
+    /** True when manual salary input is safe: the game's shown-salary formula is verified. */
+    val salaryManualInput: Boolean get() = budget.salaryFormulaVerified
+
     /** Largest focus-points value the selected game's verified pool allows. */
     val focusMax: Int get() = focusFormat.max
 
@@ -765,6 +768,7 @@ class BudgetState(
         private set
 
     var themePanel by mutableStateOf(false)
+    var languagePanel by mutableStateOf(false)
     var confirmImport by mutableStateOf(false)
 
     var updateBusy by mutableStateOf(false)

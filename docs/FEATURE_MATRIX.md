@@ -29,7 +29,7 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Read transfer budget at `0xA3E46C` (u32 BE × 100) | Verified by unit test; real saves not present in this run |
 | Read salary cap at `0xA3E47C` (u32 BE × 100) | Same |
 | Edit transfer budget, range 0 – 999,999,900 | Verified |
-| Edit salary budget as cap − wages | Verified |
+| Edit salary budget as cap − wages | Verified on the three committed PES 2018 saves; manual inputs enabled |
 | One budget edited without the other word | Verified |
 | Unused guard words and zero words checked before a write | Verified |
 | Out-of-range or impossible value refused, never clamped | Verified |
@@ -60,11 +60,11 @@ not covered by a device test; **Unavailable** = not decoded or out of scope, so 
 | Transfer budget `0x867968` reads 58,694,800 and 62,485,300 | Verified on the two supplied saves |
 | One word written; every other byte and archive entry kept | Verified |
 | Export and re-import read the exact value | Verified |
-| Focus points `0x9BCBE5`, range 0 – 100, pool byte raised when needed | Field is one byte; 21 was the pool of the supplied saves |
+| Focus points `0x9BCBE5`, per-area 0 – 6, allocated totals up to 42, write range 0 – 21 | Verified by `Pes2017Test`; unused > 21 read and preserved |
 | One byte written; area counters and pool untouched | Verified |
 | Session, backup and revert of a 2017 edit | Verified on the JVM (`Pes2017Test`) |
 | Salary cap `0x867980` reads 117,725,600 from both supplied saves | Verified on the two supplied saves |
-| Edit salary budget as cap − wages, range 0 – 999,999,900 | Verified on the two supplied saves |
+| Edit salary budget as cap − wages, range 0 – 999,999,900 | Backend verified on the two supplied saves; manual UI inputs locked because the PES 2017 shown-salary formula is not verified in committed fixtures |
 | One word written; the transfer word and every other byte kept | Verified |
 | Salary edit survives export and re-import | Verified |
 | Damaged block refused instead of written | Verified |

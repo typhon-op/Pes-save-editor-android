@@ -274,15 +274,32 @@ class VariantUiTest {
         }
         goToPage(0)
 
-        // 2b. The language button next to Check for updates switches English <-> Arabic.
+        // 2b. The Language button opens the selector with all five native names.
         if (variant == 1) {
             compose.onNodeWithTag("language_button").performClick()
+            ui()
+            for (language in AppLanguage.entries) {
+                compose.onNodeWithTag("language_option_${language.code}").assertExists()
+                compose.onAllNodesWithText(language.nativeName).onFirst().assertExists()
+            }
+            compose.onNodeWithTag("language_option_ar").performClick()
             ui()
             assertEquals(AppLanguage.ARABIC, LanguageState.language)
             compose.onAllNodesWithText("استيراد ملف حفظ").onFirst().assertExists()
             compose.onAllNodesWithText("التحقق من التحديثات").onFirst().assertExists()
-            compose.onAllNodesWithText("English").onFirst().assertExists()
-            compose.onNodeWithTag("language_button").performClick()
+            compose.onNodeWithTag("language_option_fr").performClick()
+            ui()
+            assertEquals(AppLanguage.FRENCH, LanguageState.language)
+            compose.onAllNodesWithText("IMPORTER UNE SAUVEGARDE").onFirst().assertExists()
+            compose.onNodeWithTag("language_option_pt").performClick()
+            ui()
+            assertEquals(AppLanguage.PORTUGUESE, LanguageState.language)
+            compose.onAllNodesWithText("IMPORTAR GRAVAÇÃO").onFirst().assertExists()
+            compose.onNodeWithTag("language_option_es").performClick()
+            ui()
+            assertEquals(AppLanguage.SPANISH, LanguageState.language)
+            compose.onAllNodesWithText("IMPORTAR PARTIDA").onFirst().assertExists()
+            compose.onNodeWithTag("language_option_en").performClick()
             ui()
             assertEquals(AppLanguage.ENGLISH, LanguageState.language)
             compose.onAllNodesWithText("IMPORT SAVE").onFirst().assertExists()

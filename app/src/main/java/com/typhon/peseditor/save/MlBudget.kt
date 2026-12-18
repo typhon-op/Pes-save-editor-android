@@ -71,7 +71,8 @@ object MlBudget {
         transferOffset = TRANSFER_OFFSET,
         salaryOffset = SALARY_OFFSET,
         unit = UNIT,
-        max = MAX
+        max = MAX,
+        salaryFormulaVerified = true
     )
 
     val PES2017 = BudgetFormat(
@@ -79,7 +80,8 @@ object MlBudget {
         transferOffset = TRANSFER_OFFSET_2017,
         salaryOffset = SALARY_OFFSET_2017,
         unit = UNIT,
-        max = MAX
+        max = MAX,
+        salaryFormulaVerified = false
     )
 
     fun forGame(game: PesGame): BudgetFormat = if (game == PesGame.PES2017) PES2017 else PES2018
@@ -118,7 +120,12 @@ class BudgetFormat(
     /** Salary cap, u32 BE, counted in [unit]; null when this game's cap is not verified. */
     val salaryOffset: Int?,
     val unit: Long,
-    val max: Long
+    val max: Long,
+    /**
+     * True only when the formula `shown salary = cap - wages` was confirmed on real saves of
+     * this game. The manual salary inputs stay locked when it is false.
+     */
+    val salaryFormulaVerified: Boolean = false
 ) {
     /** True when the salary cap word of this game was measured on real saves. */
     val salarySupported: Boolean get() = salaryOffset != null

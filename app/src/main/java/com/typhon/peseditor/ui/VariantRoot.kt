@@ -39,7 +39,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
+import com.typhon.peseditor.i18n.AppLanguage
+import com.typhon.peseditor.i18n.LanguageState
+import com.typhon.peseditor.i18n.tr
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,9 +57,9 @@ import androidx.compose.ui.unit.sp
  * reuses the same editing panels; only navigation, layout, background and visual identity change.
  */
 private fun statusText(state: BudgetState, pes13: Pes13State, folder: Boolean): String = if (folder) {
-    TyphonStatus.of(pes13.isLoaded, pes13.hasUnsaved).label
+    tr(TyphonStatus.of(pes13.isLoaded, pes13.hasUnsaved).label)
 } else {
-    TyphonStatus.of(state.isLoaded, state.hasUnsaved).label
+    tr(TyphonStatus.of(state.isLoaded, state.hasUnsaved).label)
 }
 
 private fun variantPalette(variant: Int): AppTheme = when (variant) {
@@ -146,9 +151,15 @@ fun VariantRoot(
     val theme = remember(variant) { variantPalette(variant) }
     TyphonTheme(theme) {
         val pal = LocalPalette.current
+        val direction = if (LanguageState.language == AppLanguage.ARABIC) {
+            LayoutDirection.Rtl
+        } else {
+            LayoutDirection.Ltr
+        }
         CompositionLocalProvider(
             LocalPalette provides pal,
-            LocalGameAccent provides appGame.accent
+            LocalGameAccent provides appGame.accent,
+            LocalLayoutDirection provides direction
         ) {
             Box(Modifier.fillMaxSize().background(pal.background).testTag("variant_root_$variant")) {
                 VariantBackdrop(variant, pal)
@@ -241,7 +252,7 @@ private fun GameSwitch(appGame: AppGame, onSelectGame: (AppGame) -> Unit, pill: 
             }
             Box(modifier.testTag("variant_game_${option.name}").clickable { onSelectGame(option) }.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    option.label,
+                    tr(option.label),
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
                     color = if (pill && selected) pal.onAccent else if (selected) pal.accent else pal.textMuted,
                     maxLines = 1
@@ -346,7 +357,7 @@ private fun Footer(state: BudgetState, pes13: Pes13State, appGame: AppGame) {
 @Composable
 private fun SectionTitle(text: String, color: Color, modifier: Modifier = Modifier, serif: Boolean = false) {
     Text(
-        text,
+        tr(text),
         modifier = modifier,
         style = MaterialTheme.typography.headlineMedium.copy(
             fontFamily = if (serif) FontFamily.Serif else FontFamily.Monospace,
@@ -374,7 +385,7 @@ private fun TabStrip(labels: List<String>, page: Int, onPage: (Int) -> Unit, acc
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    label,
+                    tr(label),
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 9.sp, fontFamily = FontFamily.Monospace),
                     color = if (selected) pal.onAccent else pal.textMuted,
                     maxLines = 1
@@ -398,8 +409,8 @@ private fun AlmanacShell(
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text("THE SAVE ALMANAC", style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Black, letterSpacing = 2.sp), color = pal.text)
-                Text("Vol. 193 · Football data weekly · ${appGame.label}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Serif), color = pal.textMuted)
+                Text(tr("THE SAVE ALMANAC"), style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Black, letterSpacing = 2.sp), color = pal.text)
+                Text(tr("Vol. 193 · Football data weekly · ${appGame.label}"), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Serif), color = pal.textMuted)
             }
             StatusBadge(statusText(state, pes13, folder), pal.accent)
         }
@@ -435,11 +446,11 @@ private fun ArcadeShell(
     val folder = appGame.isFolderWorkspace
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("PES//EDIT", style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Black, fontSize = 28.sp), color = pal.accent)
+            Text(tr("PES//EDIT"), style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Black, fontSize = 28.sp), color = pal.accent)
             Spacer(Modifier.width(8.dp))
-            Text("ARCADE", style = MaterialTheme.typography.labelLarge, color = pal.accentAlt)
+            Text(tr("ARCADE"), style = MaterialTheme.typography.labelLarge, color = pal.accentAlt)
             Spacer(Modifier.weight(1f))
-            Text("INSERT SAVE", style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
+            Text(tr("INSERT SAVE"), style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
         }
         Spacer(Modifier.height(8.dp))
         GameSwitch(appGame, onSelectGame, pill = true)
@@ -473,7 +484,7 @@ private fun ControlRoomShell(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("CR", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black), color = pal.accent)
+            Text(tr("CR"), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Black), color = pal.accent)
             val labels = listOf("01", "02", "03")
             labels.forEachIndexed { i, label ->
                 val sel = i == page
@@ -484,20 +495,20 @@ private fun ControlRoomShell(
                         .clickable { page = i }.padding(horizontal = 6.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(label, style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (sel) pal.onAccent else pal.textMuted)
-                    Text(listOf("CAREER", "BUDGET", "OUTPUT")[i], style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp), color = if (sel) pal.onAccent else pal.textFaint)
+                    Text(tr(label), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (sel) pal.onAccent else pal.textMuted)
+                    Text(tr(listOf("CAREER", "BUDGET", "OUTPUT")[i]), style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp), color = if (sel) pal.onAccent else pal.textFaint)
                 }
             }
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(36.dp).clip(CircleShape).border(1.dp, pal.accentAlt, CircleShape).clickable { onGithub() }, contentAlignment = Alignment.Center) {
-                Text("i", style = MaterialTheme.typography.titleLarge, color = pal.accentAlt)
+                Text(tr("i"), style = MaterialTheme.typography.titleLarge, color = pal.accentAlt)
             }
         }
         Column(Modifier.weight(1f).fillMaxSize().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("CONTROL ROOM", style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, letterSpacing = 2.sp), color = pal.accentAlt)
-                    Text("${appGame.label} workspace · ${statusText(state, pes13, folder)}", style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
+                    Text(tr("CONTROL ROOM"), style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, letterSpacing = 2.sp), color = pal.accentAlt)
+                    Text(tr("${appGame.label} workspace · ${statusText(state, pes13, folder)}"), style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -527,9 +538,9 @@ private fun CaddyShell(
     val folder = appGame.isFolderWorkspace
     val titles = listOf("TEE OFF", "PICK CAREER", "EDIT", "REVIEW", "CLUBHOUSE")
     Column(Modifier.fillMaxSize().padding(14.dp)) {
-        Text("THE FIVE STEP CADDY", style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), color = pal.accent)
+        Text(tr("THE FIVE STEP CADDY"), style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), color = pal.accent)
         Spacer(Modifier.height(4.dp))
-        Text("Step ${step + 1} of 5 · ${titles[step]} · ${appGame.label}", style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
+        Text(tr("Step ${step + 1} of 5 · ${titles[step]} · ${appGame.label}"), style = MaterialTheme.typography.labelSmall, color = pal.textMuted)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (i in 0 until 5) {
@@ -555,12 +566,12 @@ private fun CaddyShell(
                             0 -> {
                                 ImportExportRow(true, state, pes13, pal, onImport, onExport, onImportFolder, onExportFolder)
                                 Spacer(Modifier.height(10.dp))
-                                Text("Import your KONAMI folder to start. The caddy keeps your originals untouched.", color = pal.textMuted, style = MaterialTheme.typography.bodySmall)
+                                Text(tr("Import your KONAMI folder to start. The caddy keeps your originals untouched."), color = pal.textMuted, style = MaterialTheme.typography.bodySmall)
                             }
                             else -> {
                                 val rows = CareerCatalogUi.pes13Rows(pes13)
                                 rows.forEach { row ->
-                                    Text("• $row", color = pal.text, style = MaterialTheme.typography.bodyMedium)
+                                    Text(tr("• $row"), color = pal.text, style = MaterialTheme.typography.bodyMedium)
                                     Spacer(Modifier.height(4.dp))
                                 }
                                 Spacer(Modifier.height(8.dp))
@@ -586,13 +597,13 @@ private fun CaddyShell(
                             if (showBal) FocusCard(state, Modifier.fillMaxWidth())
                         }
                         step == 3 -> {
-                            Text("REVIEW BEFORE SAVING", style = MaterialTheme.typography.labelLarge, color = pal.accentAlt)
+                            Text(tr("REVIEW BEFORE SAVING"), style = MaterialTheme.typography.labelLarge, color = pal.accentAlt)
                             Spacer(Modifier.height(6.dp))
                             val reviews = state.reviewChanges()
-                            if (reviews.isEmpty()) Text("No pending drafts. Edit a value on step 3 first.", color = pal.textMuted, style = MaterialTheme.typography.bodySmall)
+                            if (reviews.isEmpty()) Text(tr("No pending drafts. Edit a value on step 3 first."), color = pal.textMuted, style = MaterialTheme.typography.bodySmall)
                             reviews.forEach { r ->
                                 Column(Modifier.padding(vertical = 4.dp)) {
-                                    Text("${r.displayName} (${r.slot}) · ${r.modeLabel}", color = pal.text, style = MaterialTheme.typography.titleMedium)
+                                    Text(tr("${r.displayName} (${r.slot}) · ${r.modeLabel}"), color = pal.text, style = MaterialTheme.typography.titleMedium)
                                     Text(r.summary, color = if (r.valid) pal.accentAlt else pal.accent, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
@@ -635,26 +646,26 @@ private fun TerminalShell(
     val folder = appGame.isFolderWorkspace
     val mono = FontFamily.Monospace
     Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Text("TYPHON://SAVE_EDITOR", style = MaterialTheme.typography.titleLarge.copy(fontFamily = mono, fontWeight = FontWeight.Bold), color = pal.accent)
-        Text("user@device:~$ session --game=${appGame.label.replace(" ", "")} --status=${statusText(state, pes13, folder)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(tr("TYPHON://SAVE_EDITOR"), style = MaterialTheme.typography.titleLarge.copy(fontFamily = mono, fontWeight = FontWeight.Bold), color = pal.accent)
+        Text(tr("user@device:~$ session --game=${appGame.label.replace(" ", "")} --status=${statusText(state, pes13, folder)}"), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (option in AppGame.entries) {
                 val sel = option == appGame
                 Text(
-                    "[${option.label}]",
+                    tr("[${option.label}]"),
                     modifier = Modifier.testTag("variant_game_${option.name}").clickable { onSelectGame(option) }.padding(vertical = 4.dp),
                     style = MaterialTheme.typography.labelLarge.copy(fontFamily = mono),
                     color = if (sel) pal.accentAlt else pal.textMuted
                 )
             }
             Spacer(Modifier.weight(1f))
-            Text("[github]", modifier = Modifier.clickable { onGithub() }.padding(vertical = 4.dp), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.textFaint)
+            Text(tr("[github]"), modifier = Modifier.clickable { onGithub() }.padding(vertical = 4.dp), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.textFaint)
         }
         ImportExportRow(folder, state, pes13, pal, onImport, onExport, onImportFolder, onExportFolder, filled = false)
         Spacer(Modifier.height(6.dp))
         Text(
-            if (folder) "\$ ls KONAMI/" else "\$ ./edit --fields",
+            tr(if (folder) "\$ ls KONAMI/" else "\$ ./edit --fields"),
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.textFaint
         )
         Spacer(Modifier.height(4.dp))
@@ -669,7 +680,7 @@ private fun TerminalShell(
             }
         }
         Spacer(Modifier.height(4.dp))
-        Text("-".repeat(64), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.border, maxLines = 1)
+        Text(tr("-").repeat(64), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.border, maxLines = 1)
         Spacer(Modifier.height(4.dp))
         Box(Modifier.weight(1f)) {
             if (folder) FolderContent(pes13, onImportFolder, onExportFolder)
@@ -701,11 +712,11 @@ private fun MagazineShell(
                 drawCircle(Color.White.copy(alpha = 0.06f), radius = 100.dp.toPx(), center = Offset(60f, size.height))
             }
             Column(Modifier.padding(16.dp)) {
-                Text("MATCHDAY", style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Black, fontSize = 34.sp, letterSpacing = 3.sp), color = Color.White)
-                Text("THE SAVE EDITOR ISSUE · ${appGame.label}", style = MaterialTheme.typography.labelLarge, color = Color(0xFFFFE9D6))
+                Text(tr("MATCHDAY"), style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Black, fontSize = 34.sp, letterSpacing = 3.sp), color = Color.White)
+                Text(tr("THE SAVE EDITOR ISSUE · ${appGame.label}"), style = MaterialTheme.typography.labelLarge, color = Color(0xFFFFE9D6))
             }
             Text(
-                "SPECIAL\nEDITION",
+                tr("SPECIAL\nEDITION"),
                 modifier = Modifier.align(Alignment.TopEnd).padding(14.dp),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.End),
                 color = Color(0xFFFFE9D6)
@@ -740,9 +751,9 @@ private fun SplitShell(
     val folder = appGame.isFolderWorkspace
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("SPLIT CONSOLE", style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold), color = pal.accent)
+            Text(tr("SPLIT CONSOLE"), style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold), color = pal.accent)
             Spacer(Modifier.width(8.dp))
-            Text("/ ${appGame.label}", style = MaterialTheme.typography.labelLarge, color = pal.accentAlt)
+            Text(tr("/ ${appGame.label}"), style = MaterialTheme.typography.labelLarge, color = pal.accentAlt)
         }
         Spacer(Modifier.height(6.dp))
         GameSwitch(appGame, onSelectGame, pill = false)
@@ -824,9 +835,9 @@ private fun ScoreboardShell(
         ) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("HOME", style = MaterialTheme.typography.labelLarge.copy(fontFamily = mono), color = pal.accentAlt)
+                    Text(tr("HOME"), style = MaterialTheme.typography.labelLarge.copy(fontFamily = mono), color = pal.accentAlt)
                     Spacer(Modifier.weight(1f))
-                    Text("88:88", style = MaterialTheme.typography.labelLarge.copy(fontFamily = mono, fontSize = 16.sp), color = pal.accent)
+                    Text(tr("88:88"), style = MaterialTheme.typography.labelLarge.copy(fontFamily = mono, fontSize = 16.sp), color = pal.accent)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -834,7 +845,7 @@ private fun ScoreboardShell(
                     style = MaterialTheme.typography.headlineLarge.copy(fontFamily = mono, fontWeight = FontWeight.Black, fontSize = 30.sp, letterSpacing = 4.sp),
                     color = pal.accent
                 )
-                Text("TYPHON SCOREBOARD · ${appGame.label}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.textMuted)
+                Text(tr("TYPHON SCOREBOARD · ${appGame.label}"), style = MaterialTheme.typography.labelSmall.copy(fontFamily = mono), color = pal.textMuted)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -867,9 +878,9 @@ private fun DeckShell(
     val last = labels.lastIndex
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("DECK", style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Black), color = pal.accent)
+            Text(tr("DECK"), style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Black), color = pal.accent)
             Spacer(Modifier.width(8.dp))
-            Text("CARD ${page + 1}/${labels.size} · ${labels[page]}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = pal.accentAlt)
+            Text(tr("CARD ${page + 1}/${labels.size} · ${labels[page]}"), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = pal.accentAlt)
             Spacer(Modifier.weight(1f))
             Text(appGame.label, style = MaterialTheme.typography.labelLarge, color = pal.textMuted)
         }
@@ -900,11 +911,11 @@ private fun DeckShell(
             }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Text("◀ PREV", modifier = Modifier.testTag("variant_prev").clickable { if (page > 0) page -= 1 }.padding(10.dp), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (page > 0) pal.accent else pal.textFaint)
+            Text(tr("◀ PREV"), modifier = Modifier.testTag("variant_prev").clickable { if (page > 0) page -= 1 }.padding(10.dp), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (page > 0) pal.accent else pal.textFaint)
             repeat(labels.size) { i ->
                 Box(Modifier.padding(horizontal = 3.dp).size(if (i == page) 10.dp else 7.dp).clip(CircleShape).background(if (i == page) pal.accent else pal.border))
             }
-            Text("NEXT ▶", modifier = Modifier.testTag("variant_next").clickable { if (page < last) page += 1 }.padding(10.dp), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (page < last) pal.accent else pal.textFaint)
+            Text(tr("NEXT ▶"), modifier = Modifier.testTag("variant_next").clickable { if (page < last) page += 1 }.padding(10.dp), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), color = if (page < last) pal.accent else pal.textFaint)
         }
         Footer(state, pes13, appGame)
     }
@@ -925,7 +936,7 @@ private fun VariantOverlays(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(color = pal.accent, strokeWidth = 2.dp)
                 Spacer(Modifier.height(12.dp))
-                Text(label.uppercase(), style = MaterialTheme.typography.labelLarge, color = pal.text)
+                Text(tr(label.uppercase()), style = MaterialTheme.typography.labelLarge, color = pal.text)
             }
         }
     }
@@ -934,7 +945,7 @@ private fun VariantOverlays(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(color = pal.accent, strokeWidth = 2.dp)
                 Spacer(Modifier.height(12.dp))
-                Text(label.uppercase(), style = MaterialTheme.typography.labelLarge, color = pal.text)
+                Text(tr(label.uppercase()), style = MaterialTheme.typography.labelLarge, color = pal.text)
             }
         }
     }
@@ -945,21 +956,21 @@ private fun VariantOverlays(
         }
         AlertDialog(
             onDismissRequest = clear,
-            title = { Text("Could not complete that action", color = pal.text) },
+            title = { Text(tr("Could not complete that action"), color = pal.text) },
             text = { Text(error, color = pal.textMuted) },
-            confirmButton = { TextButton(onClick = clear) { Text("OK", color = pal.accent) } },
+            confirmButton = { TextButton(onClick = clear) { Text(tr("OK"), color = pal.accent) } },
             containerColor = pal.panel
         )
     }
     if (state.confirmImport) {
         AlertDialog(
             onDismissRequest = { state.confirmImport = false },
-            title = { Text("Replace the loaded save?", color = pal.text) },
-            text = { Text("The loaded save has changes that are not exported. Importing another save discards them.", color = pal.textMuted) },
+            title = { Text(tr("Replace the loaded save?"), color = pal.text) },
+            text = { Text(tr("The loaded save has changes that are not exported. Importing another save discards them."), color = pal.textMuted) },
             confirmButton = {
-                TextButton(onClick = { state.confirmImport = false; onImport() }) { Text("IMPORT", color = pal.accent) }
+                TextButton(onClick = { state.confirmImport = false; onImport() }) { Text(tr("IMPORT"), color = pal.accent) }
             },
-            dismissButton = { TextButton(onClick = { state.confirmImport = false }) { Text("CANCEL", color = pal.textMuted) } },
+            dismissButton = { TextButton(onClick = { state.confirmImport = false }) { Text(tr("CANCEL"), color = pal.textMuted) } },
             containerColor = pal.panel
         )
     }
@@ -967,7 +978,7 @@ private fun VariantOverlays(
         val result = state.updateResult
         AlertDialog(
             onDismissRequest = { state.updateDialog = false },
-            title = { Text("Check for updates", color = pal.text) },
+            title = { Text(tr("Check for updates"), color = pal.text) },
             text = {
                 val text = when (result) {
                     null -> "No answer from GitHub."
@@ -978,7 +989,7 @@ private fun VariantOverlays(
                 }
                 Text(text, color = pal.textMuted)
             },
-            confirmButton = { TextButton(onClick = { state.updateDialog = false }) { Text("CLOSE", color = pal.textMuted) } },
+            confirmButton = { TextButton(onClick = { state.updateDialog = false }) { Text(tr("CLOSE"), color = pal.textMuted) } },
             containerColor = pal.panel
         )
     }
@@ -986,13 +997,13 @@ private fun VariantOverlays(
         val existing = state.collisionName
         AlertDialog(
             onDismissRequest = { state.cancelDelivery() },
-            title = { Text("The file already exists", color = pal.text) },
-            text = { Text("The folder you picked already holds $existing. Overwrite it, or save the new file as ${state.collisionRename ?: "a new name"}?", color = pal.textMuted) },
-            confirmButton = { TextButton(onClick = { state.confirmOverwrite() }) { Text("OVERWRITE", color = pal.accent) } },
+            title = { Text(tr("The file already exists"), color = pal.text) },
+            text = { Text(tr("The folder you picked already holds $existing. Overwrite it, or save the new file as ${state.collisionRename ?: "a new name"}?"), color = pal.textMuted) },
+            confirmButton = { TextButton(onClick = { state.confirmOverwrite() }) { Text(tr("OVERWRITE"), color = pal.accent) } },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (state.collisionRename != null) TextButton(onClick = { state.confirmRename() }) { Text("RENAME", color = pal.accentAlt) }
-                    TextButton(onClick = { state.cancelDelivery() }) { Text("CANCEL", color = pal.textMuted) }
+                    if (state.collisionRename != null) TextButton(onClick = { state.confirmRename() }) { Text(tr("RENAME"), color = pal.accentAlt) }
+                    TextButton(onClick = { state.cancelDelivery() }) { Text(tr("CANCEL"), color = pal.textMuted) }
                 }
             },
             containerColor = pal.panel
