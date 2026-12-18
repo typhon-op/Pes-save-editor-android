@@ -34,13 +34,33 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun `a release without metadata is never reported as an update`() {
+    fun `a release without metadata is offered with the release page and no direct apk`() {
         val body = """
             {"tag_name":"v9.0","html_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/tag/v9.0",
-             "assets":[{"name":"app.apk","browser_download_url":"https://example.com/app.apk"}]}
+             "assets":[{"name":"app.apk","browser_download_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/download/v9.0/app.apk"}]}
         """.trimIndent()
         val result = UpdateChecker.classify(body, "1.6.0-unsigned", 8)
-        assertTrue("must be unverified, was $result", result is UpdateChecker.Result.Failed)
+        assertTrue("must be an available update, was $result", result is UpdateChecker.Result.Available)
+        result as UpdateChecker.Result.Available
+        assertEquals("v9.0", result.release.name)
+        assertEquals(
+            "https://github.com/typhon-op/Pes-save-editor-android/releases/tag/v9.0",
+            result.release.pageUrl
+        )
+        assertNull("no direct download without metadata", result.release.apkUrl)
+        assertNotNull("the missing metadata must be reported", result.release.integrityProblem)
+    }
+
+    @Test
+    fun `a release with no assets still offers the release page`() {
+        val body = """
+            {"tag_name":"V0.1","name":"Pes save editor android v0.1","html_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/tag/V0.1","assets":[]}
+        """.trimIndent()
+        val result = UpdateChecker.classify(body, "0.1", 11)
+        assertTrue("must be an available update, was $result", result is UpdateChecker.Result.Available)
+        result as UpdateChecker.Result.Available
+        assertEquals("V0.1", result.release.name)
+        assertNull(result.release.apkUrl)
     }
 
     @Test

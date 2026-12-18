@@ -44,7 +44,7 @@ object UpdateChecker {
         data class Failed(override val installed: String, val reason: String) : Result
     }
 
-    private class Body(val page: String, val apkUrl: String?, val metadataUrl: String?)
+    private class Body(val page: String, val releaseName: String, val apkUrl: String?, val metadataUrl: String?)
 
     fun check(installedName: String, installedCode: Int): Result = try {
         val conn = (URL(API).openConnection() as HttpURLConnection).apply {
@@ -72,7 +72,18 @@ object UpdateChecker {
         val parsed = parseBody(body)
             ?: return Result.Failed(installedName, "The GitHub answer was not readable.")
         val metadataUrl = parsed.metadataUrl
-            ?: return Result.Failed(installedName, "The release has no RELEASE.json metadata. Open the release page.")
+        if (metadataUrl == null) {
+            // A release without RELEASE.json still counts as an update, but only the release
+            // page is offered: there is nothing trusted to verify a direct APK download against.
+            val release = Release(
+                name = parsed.releaseName.ifBlank { "GitHub release" },
+                code = 0,
+                pageUrl = parsed.page,
+                apkUrl = null,
+                integrityProblem = "The release has no RELEASE.json metadata."
+            )
+            return Result.Available(installedName, release)
+        }
         val meta = fetchMetadata(metadataUrl)
             ?: return Result.Failed(installedName, "The release metadata is unreadable. Open the release page.")
         return decide(parsed, meta, installedName, installedCode)
@@ -115,8 +126,10 @@ object UpdateChecker {
                 }
             }
         }
-        if (metadataUrl == null || !metadataUrl.startsWith("https://")) return null
-        return Body(page, apk, metadataUrl)
+        if (metadataUrl != null && !metadataUrl.startsWith("https://")) return null
+        val tag = json.optString("tag_name").trim()
+        val name = json.optString("name").trim()
+        return Body(page, tag.ifBlank { name }, apk, metadataUrl)
     }
 
     private fun decide(body: Body, metadata: String, installedName: String, installedCode: Int): Result {
@@ -139,7 +152,7 @@ object UpdateChecker {
         }
         // A direct link is offered only when the metadata can verify the downloaded bytes.
         val release = Release(
-            name = parseName(metadata) ?: "version $code",
+            name = parseName(metadata) ?: body.releaseName.ifBlank { "version $code" },
             code = code,
             pageUrl = body.page,
             apkUrl = if (integrityProblem == null) body.apkUrl else null,
