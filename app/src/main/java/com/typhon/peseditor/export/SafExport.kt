@@ -299,8 +299,12 @@ class SafExport(private val context: Context) {
         }
         if (verifyStream != null) {
             val issue = try {
-                resolver.openInputStream(uri)?.use { input -> verifyStream.invoke(input) }
-                    ?: "the written file could not be opened again"
+                val input = resolver.openInputStream(uri)
+                if (input == null) {
+                    "the written file could not be opened again"
+                } else {
+                    input.use { stream -> verifyStream.invoke(stream) }
+                }
             } catch (e: Exception) {
                 "the written ZIP could not be checked (${e.message ?: e.javaClass.simpleName})"
             }

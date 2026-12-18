@@ -117,16 +117,16 @@ class BalFocusTest {
     }
 
     @Test
-    fun `values above the new maximum are refused`() {
+    fun `unused values above 21 are refused and 21 is accepted`() {
         val payload = legend(open("focus-0.zip")).bytes.copyOf()
-        assertFalse(BalFocus.write(payload, BalFocus.MAX + 1))
-        assertFalse(BalFocus.write(payload, 255))
-        assertFalse(BalFocus.write(payload, -1))
+        for (refused in listOf(BalFocus.MAX + 1, 22, 50, 99, 100, 255, -1)) {
+            assertFalse("$refused must be refused", BalFocus.write(payload, refused))
+        }
         assertEquals(0, BalFocus.read(payload)!!.focusPoints)
         assertTrue(BalFocus.write(payload, BalFocus.MAX))
         val read = BalFocus.read(payload)!!
-        assertEquals(100, read.focusPoints)
-        assertEquals(121, read.total)
+        assertEquals(21, read.focusPoints)
+        assertEquals(42, read.total)
         assertTrue(read.consistent)
         // A payload without the verified block is refused, not guessed.
         assertFalse(BalFocus.write(ByteArray(16), 5))
@@ -134,36 +134,130 @@ class BalFocusTest {
     }
 
     @Test
-    fun `21 22 50 99 and 100 are editable and survive export and re-import`() {
-        for (wanted in listOf(21, 22, 50, 99, 100)) {
+    fun `21 is editable and 22 50 99 and 100 are refused before export`() {
+        val backup = open("focus-21.zip")
+        val pkg = legend(backup)
+        val start = BalFocus.read(pkg.bytes)!!
+        val edited = pkg.bytes.copyOf()
+        // Start from 0 so the accepted 21 really changes the byte.
+        assertTrue(BalFocus.write(edited, 0))
+        assertTrue(BalFocus.write(edited, 21))
+        val read = BalFocus.read(edited)!!
+        assertEquals(21, read.focusPoints)
+        assertEquals(0, read.allocated)
+        assertEquals(21, read.total)
+        assertTrue(read.consistent)
+        val expected = listOf(BalFocus.OFFSET, BalFocus.TOTAL_OFFSET)
+        assertEquals(expected, changedOffsets(pkg.bytes, edited))
+        for (refused in listOf(22, 50, 99, 100)) {
+            val copy = edited.copyOf()
+            assertFalse("$refused must be refused", BalFocus.write(copy, refused))
+            assertEquals(21, BalFocus.read(copy)!!.focusPoints)
+            assertArrayEquals(edited, copy)
+        }
+
+        val exported = backup.rebuild(mapOf(pkg.dataPath to edited))
+        val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
+        val rebuilt = again.packageFor(pkg.dataPath)!!
+        assertEquals(21, BalFocus.read(rebuilt.bytes)!!.focusPoints)
+        assertEquals(21, BalFocus.read(rebuilt.bytes)!!.total)
+        assertEquals(expected, changedOffsets(pkg.bytes, rebuilt.bytes))
+        assertEquals(start.allocated, BalFocus.read(rebuilt.bytes)!!.allocated)
+    }
+
+    @Test
+    fun `allocated totals 21 22 40 41 and 42 are read and can be edited and exported`() {
+        val cases = listOf(
+            21 to listOf(3, 3, 3, 3, 3, 3, 3),
+            22 to listOf(6, 6, 4, 2, 2, 1, 1),
+            40 to listOf(6, 6, 6, 6, 6, 6, 4),
+            41 to listOf(6, 6, 6, 6, 6, 6, 5),
+            42 to listOf(6, 6, 6, 6, 6, 6, 6)
+        )
+        assertEquals(42, BalFocus.MAX_PER_AREA * BalFocus.ALLOCATION_COUNT)
+        for ((total, areas) in cases) {
+            assertEquals(total, areas.sum())
+            assertTrue(areas.all { it in 0..BalFocus.MAX_PER_AREA })
             val backup = open("focus-21.zip")
             val pkg = legend(backup)
-            val edited = pkg.bytes.copyOf()
-            val start = BalFocus.read(pkg.bytes)!!
-            assertTrue("$wanted was refused", BalFocus.write(edited, wanted))
-            val read = BalFocus.read(edited)!!
-            assertEquals(wanted, read.focusPoints)
-            assertEquals(0, read.allocated)
-            assertEquals(wanted, read.total)
-            assertTrue(read.consistent)
-            // The focus byte moves when the value changes; the pool only when it must grow.
-            val expected = buildList {
-                if (wanted != start.focusPoints) add(BalFocus.OFFSET)
-                if (wanted > start.total) add(BalFocus.TOTAL_OFFSET)
+            val payload = pkg.bytes.copyOf()
+            for (i in areas.indices) {
+                payload[BalFocus.ALLOCATION_OFFSET + i] = areas[i].toByte()
             }
-            assertEquals(
-                "$wanted changed unexpected bytes",
-                expected,
-                changedOffsets(pkg.bytes, edited)
-            )
+            payload[BalFocus.OFFSET] = 0
+            payload[BalFocus.TOTAL_OFFSET] = total.toByte()
+            val read = BalFocus.read(payload)
+            assertNotNull("allocated total $total must be recognised", read)
+            assertEquals(total, read!!.allocated)
+            assertEquals(0, read.focusPoints)
+            assertEquals(total, read.total)
+            assertTrue(read.consistent)
+
+            // Edit unused points to 21; only the focus and pool bytes may move.
+            val edited = payload.copyOf()
+            assertTrue("allocated total $total edit was refused", BalFocus.write(edited, 21))
+            val after = BalFocus.read(edited)!!
+            assertEquals(total, after.allocated)
+            assertEquals(21, after.focusPoints)
+            assertEquals(21 + total, after.total)
+            assertTrue(after.consistent)
+            val changed = changedOffsets(payload, edited)
+            assertTrue(changed.all { it == BalFocus.OFFSET || it == BalFocus.TOTAL_OFFSET })
 
             val exported = backup.rebuild(mapOf(pkg.dataPath to edited))
             val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
             val rebuilt = again.packageFor(pkg.dataPath)!!
-            assertEquals(wanted, BalFocus.read(rebuilt.bytes)!!.focusPoints)
-            assertEquals(wanted, BalFocus.read(rebuilt.bytes)!!.total)
-            assertEquals(expected, changedOffsets(pkg.bytes, rebuilt.bytes))
+            val againRead = BalFocus.read(rebuilt.bytes)!!
+            assertEquals(total, againRead.allocated)
+            assertEquals(21, againRead.focusPoints)
+            assertEquals(21 + total, againRead.total)
+            assertTrue(againRead.consistent)
+            assertArrayEquals(edited, rebuilt.bytes)
         }
+    }
+
+    @Test
+    fun `a counter above 6 and a broken zero guard are refused`() {
+        val base = legend(open("focus-21.zip")).bytes.copyOf()
+        for (i in 0 until BalFocus.ALLOCATION_COUNT) {
+            val payload = base.copyOf()
+            val areas = IntArray(BalFocus.ALLOCATION_COUNT) { 0 }
+            areas[i] = 7
+            for (j in areas.indices) {
+                payload[BalFocus.ALLOCATION_OFFSET + j] = areas[j].toByte()
+            }
+            payload[BalFocus.OFFSET] = 0
+            payload[BalFocus.TOTAL_OFFSET] = 7
+            assertNull("area ${i + 1} above 6 must be refused", BalFocus.read(payload))
+        }
+        val guard = base.copyOf()
+        guard[BalFocus.OFFSET - 1] = 1
+        assertNull(BalFocus.read(guard))
+        val lowPool = base.copyOf()
+        lowPool[BalFocus.TOTAL_OFFSET] = 0
+        assertNull(BalFocus.read(lowPool))
+    }
+
+    @Test
+    fun `unused points above 21 in a save are read and preserved without an edit`() {
+        val backup = open("focus-21.zip")
+        val pkg = legend(backup)
+        val payload = pkg.bytes.copyOf()
+        // A save the game stored with a higher unused value: read it, do not clamp it.
+        payload[BalFocus.OFFSET] = 25
+        payload[BalFocus.TOTAL_OFFSET] = 25
+        val read = BalFocus.read(payload)!!
+        assertEquals(25, read.focusPoints)
+        assertEquals(25, read.total)
+        val exported = backup.rebuild(mapOf(pkg.dataPath to payload))
+        val again = (SaveImporter.import(exported, "export.zip") as ImportOutcome.Native).backup
+        val rebuilt = again.packageFor(pkg.dataPath)!!
+        assertEquals(25, BalFocus.read(rebuilt.bytes)!!.focusPoints)
+        assertArrayEquals(payload, rebuilt.bytes)
+        // The same save cannot be written to 25 again.
+        val copy = payload.copyOf()
+        assertFalse(BalFocus.write(copy, 25))
+        assertEquals(25, BalFocus.read(copy)!!.focusPoints)
     }
 
     @Test

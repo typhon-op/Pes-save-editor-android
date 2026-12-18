@@ -26,14 +26,22 @@ package com.typhon.peseditor.save
  * 7 × 3 = 21 points are spent in F1 while F2 holds the whole pool. The pool byte reads 21 in
  * both, exactly as in the PES 2018 evidence.
  *
- * ## The 100-point limit
+ * ## The two limits
  *
- * The field is one unsigned byte, so it can hold 0..255. The 21 of the earlier editor was the
- * pool of the two supplied saves, not a limit of the game: 7 areas × 3 points = 21 is what the
- * game handed out in those careers. The editor now offers 0..100 and keeps the block consistent:
- * `focus + spent = pool`. When the wanted value plus the points already spent is larger than the
- * pool byte, the pool byte is raised to that sum, so the game never sees more points spent than
- * the pool holds. No other byte is written.
+ * Allocated points and unused points have separate rules.
+ *
+ * Per area, the game keeps up to 6 points. The old editor rejected every counter above 3, so
+ * 7 × 3 = 21 was the most it could read, and any save with more allocated points was locked.
+ * Valid in-game saves with allocated totals up to 42 (needs 6 in each of the seven areas) were
+ * reported, and the game's own training categories run from 0 to 6. No save showed more than 6
+ * in one area, so a counter above 6 is refused. This keeps the seven-byte layout and the zero
+ * and pool checks unchanged.
+ *
+ * Unused points are limited to 21 by the game: in-game refunds stop at 21 and higher values
+ * cause glitches or fail to save. The editor reads and preserves the value stored in a save,
+ * but it writes only 0..21. It keeps the block consistent: `focus + spent = pool`. When the
+ * wanted value plus the points already spent is larger than the pool byte, the pool byte is
+ * raised to that sum. No other byte is written.
  */
 object BalFocus {
 
@@ -48,11 +56,11 @@ object BalFocus {
 
     const val ALLOCATION_COUNT = 7
 
-    /** Largest value one area counter held in the verified saves. */
-    const val MAX_PER_AREA = 3
+    /** Largest verified value one area counter can hold (7 × 6 = 42 allocated points). */
+    const val MAX_PER_AREA = 6
 
-    /** Largest focus-points value the editor offers, in both games. */
-    const val MAX = 100
+    /** Largest unused-points value the game can safely hold: 0..21, in both games. */
+    const val MAX = 21
 
     /** PES 2017: first of the seven per-area counters. */
     const val ALLOCATION_OFFSET_2017 = 0x9BCBDC
