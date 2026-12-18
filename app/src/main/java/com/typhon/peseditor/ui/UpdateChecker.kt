@@ -82,6 +82,11 @@ object UpdateChecker {
                 apkUrl = null,
                 integrityProblem = "The release has no RELEASE.json metadata."
             )
+            // Without metadata there is no versionCode to compare. A tag that matches the
+            // installed version name (for example V0.1 and 0.1) means the app is current.
+            if (sameVersion(parsed.releaseName, installedName)) {
+                return Result.UpToDate(installedName, release)
+            }
             return Result.Available(installedName, release)
         }
         val meta = fetchMetadata(metadataUrl)
@@ -130,6 +135,14 @@ object UpdateChecker {
         val tag = json.optString("tag_name").trim()
         val name = json.optString("name").trim()
         return Body(page, tag.ifBlank { name }, apk, metadataUrl)
+    }
+
+    /** True when the release tag names the installed version, ignoring a leading "v". */
+    private fun sameVersion(tag: String, installedName: String): Boolean {
+        fun norm(value: String): String = value.trim().trimStart('v', 'V')
+        val a = norm(tag)
+        val b = norm(installedName)
+        return a.isNotEmpty() && a == b
     }
 
     private fun decide(body: Body, metadata: String, installedName: String, installedCode: Int): Result {

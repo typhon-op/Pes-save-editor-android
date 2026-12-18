@@ -52,14 +52,35 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun `a release with no assets still offers the release page`() {
+    fun `a release with no assets and a matching tag is up to date with the release page`() {
         val body = """
             {"tag_name":"V0.1","name":"Pes save editor android v0.1","html_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/tag/V0.1","assets":[]}
         """.trimIndent()
         val result = UpdateChecker.classify(body, "0.1", 11)
+        assertTrue("must be up to date, was $result", result is UpdateChecker.Result.UpToDate)
+        result as UpdateChecker.Result.UpToDate
+        assertEquals("V0.1", result.release.name)
+        assertEquals(
+            "https://github.com/typhon-op/Pes-save-editor-android/releases/tag/V0.1",
+            result.release.pageUrl
+        )
+        assertNull(result.release.apkUrl)
+        assertNotNull(result.release.integrityProblem)
+    }
+
+    @Test
+    fun `a release with a newer tag than the installed version is an update`() {
+        val body = """
+            {"tag_name":"V0.2","name":"Pes save editor android v0.2","html_url":"https://github.com/typhon-op/Pes-save-editor-android/releases/tag/V0.2","assets":[]}
+        """.trimIndent()
+        val result = UpdateChecker.classify(body, "0.1", 11)
         assertTrue("must be an available update, was $result", result is UpdateChecker.Result.Available)
         result as UpdateChecker.Result.Available
-        assertEquals("V0.1", result.release.name)
+        assertEquals("V0.2", result.release.name)
+        assertEquals(
+            "https://github.com/typhon-op/Pes-save-editor-android/releases/tag/V0.2",
+            result.release.pageUrl
+        )
         assertNull(result.release.apkUrl)
     }
 
