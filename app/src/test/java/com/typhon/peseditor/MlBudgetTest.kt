@@ -102,7 +102,10 @@ class MlBudgetTest {
         val data = ByteArray(MlBudget.SALARY_OFFSET_2017 + 64)
         put(data, MlBudget.TRANSFER_OFFSET_2017, 1_893_585L)
         put(data, MlBudget.SALARY_OFFSET_2017, 2_418_060L)
-        for (gap in intArrayOf(-8, -4, 4, 8, 12, 16, 20)) {
+        // Only the five words between the two money words must be zero; the words before the
+        // transfer word belong to the preceding record (real first career has 0x0004F7F2 at -8).
+        put(data, MlBudget.TRANSFER_OFFSET_2017 - 8, 0x0004F7F2L)
+        for (gap in intArrayOf(-4, 4, 8, 12, 16, 20)) {
             put(data, MlBudget.TRANSFER_OFFSET_2017 + gap, 0L)
         }
         assertEquals(MlBudget.Values(189_358_500L, 241_806_000L), MlBudget.PES2017.read(data))

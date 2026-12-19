@@ -127,9 +127,14 @@ Measured on the two supplied saves of one career (S1, S2): the transfer word hol
 The sale of DANI ROMERA added 3,790,500 to it. The cap word holds 1,177,256 (117,725,600) in
 both saves, which is the salary allowance behind the shown Salary Budget.
 
-The block is trusted only when the two words before the transfer word and the five words between
-the two money words (`0x86796C` – `0x86797C`) are zero, and the cap is inside 0 – 999,999,900.
-All five real saves pass: L1, L2, L3 of one career and S1, S2 of another.
+The block is trusted only when the five words between the two money words (`0x86796C` –
+`0x86797C`) are zero, the transfer word is inside 1 – 9,999,999 and the cap is inside 0 –
+9,999,999 (both counted in hundreds, so 0 – 999,999,900 shown). The words before the transfer
+word are **not** checked: they belong to the preceding record. In the supplied first career
+(`saves/ML00000000/data.bin`) the word at `0x867960` is `0x0004F7F2`, while the second career
+(`saves/ML00000001/data.bin`) has zero there. The old rule required both words before the
+transfer word to be zero and therefore rejected the first and third career saves, which hid
+their Transfer Budget and Salary Budget.
 
 ### How the cap was proven
 

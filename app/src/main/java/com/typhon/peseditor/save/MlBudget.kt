@@ -24,8 +24,10 @@ package com.typhon.peseditor.save
  *
  * Both words match the screenshots of the same career exactly, and the transfer word increases by
  * 37,905 units (3,790,500) after the sale of DANI ROMERA, the fee the game reported. The five
- * words between the two money words and the two words before the transfer word are zero in all
- * five saves, which is the trust rule.
+ * words between the two money words are zero in all real saves, which is the trust rule. The
+ * words before the transfer word belong to the preceding record and are not always zero: in the
+ * supplied first career (`ML00000000`) the word at `0x867960` is `0x0004F7F2`, so they are not
+ * part of the rule.
  *
  * The salary cap was proven by one board bonus in a third save (L3): the board added 168,600 to
  * the Salary Budget and 71,300 to the Transfer Budget, and in the whole 11.6 MB payload exactly
@@ -224,14 +226,15 @@ class BudgetFormat(
     }
 
     /**
-     * The PES 2017 block: the transfer word and the salary cap are separated by five zero words,
-     * and the two words before the transfer word are zero too. Measured on all five real saves
-     * (L1, L2, L3 of one career and S1, S2 of another), where the seven words read zero.
+     * The PES 2017 block: the transfer word and the salary cap are separated by five zero words.
+     * Measured on all real saves, including the supplied first career (`ML00000000`) whose
+     * preceding record fills `0x867960` with `0x0004F7F2`, so words before the transfer word
+     * are not checked.
      */
     private fun trusted2017(data: ByteArray): Boolean {
         val salary = salaryOffset ?: return false
         if (transferOffset - 8 < MlBudget.HEADER_BYTES || salary + 4 > data.size) return false
-        for (gap in intArrayOf(-8, -4, 4, 8, 12, 16, 20)) {
+        for (gap in intArrayOf(4, 8, 12, 16, 20)) {
             if (MlBudget.u32(data, transferOffset + gap) != 0L) return false
         }
         val transfer = MlBudget.u32(data, transferOffset)
