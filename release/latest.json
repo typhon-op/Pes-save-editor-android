@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "package": "com.typhon.peseditor",
+  "versionCode": 11,
+  "versionName": "0.1",
+  "tag": "0.1",
+  "pageUrl": "https://github.com/typhon-op/Pes-save-editor-android/releases/tag/0.1",
+  "apk": "PES.SAVE.EDITOR.apk",
+  "apkUrl": "https://github.com/typhon-op/Pes-save-editor-android/releases/download/0.1/PES.SAVE.EDITOR.apk",
+  "sha256": "f04afa2bb02f1bf24983700a77854bc28b2ec64d0747657b870cd94a655883c6",
+  "size": 2451617,
+  "unsigned": true,
+  "minSdk": 29,
+  "targetSdk": 34
+}

@@ -29,6 +29,18 @@ the private fixtures are absent and no device was used.
 The Gofile mirror is a public file page. It cannot give a cold direct download link: the store
 URL needs a token and a cookie from the open page. Use the GitHub raw link for a direct download.
 
+## Update metadata
+
+The update check reads the GitHub REST API first. When the API fails (for example HTTP 403 or
+HTTP 429 from the unauthenticated rate limit of 60 requests per hour per IP address), it falls
+back to the plain repository file `release/latest.json` on raw.githubusercontent.com. That host
+does not use the REST API rate limit and needs no token.
+
+`release/latest.json` carries `versionCode`, `versionName`, `tag`, `pageUrl`, `apk`, `apkUrl`,
+`sha256` and `size`. The version decision uses `versionCode` only. The APK direct link is offered
+only when `sha256` and `size` match the asset. Update this file for every new release together
+with the release APK.
+
 ## Rebuilding
 
 ```
