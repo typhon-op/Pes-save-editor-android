@@ -63,6 +63,18 @@ Observed on three real saves of one career:
 | save2 | 47,335,800 | 145,883,800 | 74,613,400 |
 | save3 | 47,335,800 | 145,883,800 | 72,613,400 |
 
+Observed on the two careers of the additional `Two saves .zip` → `Pes 2018.zip` archive
+(`content/00000001/ML00000000` and `ML00000001`):
+
+| Career | Guard words at `0xA3E464` / `0xA3E468` | Transfer word × 100 | Cap word × 100 |
+| --- | --- | --- | --- |
+| `ML00000000` (first) | 94 / 94 | 199,461,900 | 276,584,000 |
+| `ML00000001` (second) | 94 / 94 | 55,085,400 | 124,473,200 |
+
+Both careers pass the existing PES 2018 trust rule. The words before the guard words are not
+required to be zero, so the PES 2017 zero-prefix bug does not exist here. The six gap words are
+zero in both careers, and the guard words are not zero: they are equal and in 1..4000.
+
 The transfer word equals the in-game Transfer Budget. The cap word stays the same while the
 shown salary changes, which is the evidence that the game computes the Salary Budget as
 **cap minus the squad's wages**.

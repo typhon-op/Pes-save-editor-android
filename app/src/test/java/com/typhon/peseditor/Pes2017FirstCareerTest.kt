@@ -36,11 +36,11 @@ class Pes2017FirstCareerTest {
         return GZIPInputStream(stream).use { it.readBytes() }
     }
 
-    /** A backup ZIP with the two supplied careers, named as in the original archive. */
+    /** A backup ZIP with the three supplied careers, named as in the original archive. */
     private fun archive(): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zip ->
-            for (name in listOf("ML00000000", "ML00000001")) {
+            for (name in listOf("ML00000000", "ML00000001", "ML00000002")) {
                 zip.putNextEntry(ZipEntry("saves/$name/data.bin"))
                 zip.write(payload(name))
                 zip.closeEntry()
@@ -106,6 +106,21 @@ class Pes2017FirstCareerTest {
     }
 
     @Test
+    fun `ML00000002 transfer and salary budgets are read`() {
+        val bytes = payload("ML00000002")
+        // The word before the transfer belongs to the preceding record and is not zero either.
+        assertEquals(0x0000904FL, MlBudget.u32(bytes, 0x867960))
+        assertEquals(0L, MlBudget.u32(bytes, 0x867964))
+
+        val read = MlBudget.PES2017.read(bytes)
+        assertNotNull("ML00000002 budget block was not recognised", read)
+        assertEquals(8_141_800L, read!!.transfer)
+        assertEquals(140_990_900L, read.salaryCap)
+        assertEquals(81_418L, MlBudget.u32(bytes, 0x867968))
+        assertEquals(1_409_909L, MlBudget.u32(bytes, 0x867980))
+    }
+
+    @Test
     fun `editing both budgets in ML00000000 writes only the two words and reads back`() {
         val original = payload("ML00000000")
         val edited = original.copyOf()
@@ -135,7 +150,9 @@ class Pes2017FirstCareerTest {
         val backup = open(archive())
         val first = backup.packageFor("saves/ML00000000/data.bin")!!
         val second = backup.packageFor("saves/ML00000001/data.bin")!!
+        val third = backup.packageFor("saves/ML00000002/data.bin")!!
         val secondBefore = second.bytes.copyOf()
+        val thirdBefore = third.bytes.copyOf()
         val firstBefore = first.bytes.copyOf()
 
         val editedFirst = firstBefore.copyOf()
@@ -145,6 +162,7 @@ class Pes2017FirstCareerTest {
         val again = open(exported)
         val firstAgain = again.packageFor("saves/ML00000000/data.bin")!!
         val secondAgain = again.packageFor("saves/ML00000001/data.bin")!!
+        val thirdAgain = again.packageFor("saves/ML00000002/data.bin")!!
         val after = MlBudget.PES2017.read(firstAgain.bytes)!!
         assertEquals(20_000_000L, after.transfer)
         assertEquals(90_000_000L, after.salaryCap)
@@ -157,10 +175,13 @@ class Pes2017FirstCareerTest {
                 it in 0x867968 until 0x86796C || it in 0x867980 until 0x867984
             }
         )
-        // The second career is byte-identical and still reads the same budgets.
+        // The second and third careers are byte-identical and still read the same budgets.
         assertArrayEquals(secondBefore, secondAgain.bytes)
         assertEquals(34_732_800L, MlBudget.PES2017.read(secondAgain.bytes)!!.transfer)
         assertEquals(123_441_100L, MlBudget.PES2017.read(secondAgain.bytes)!!.salaryCap)
+        assertArrayEquals(thirdBefore, thirdAgain.bytes)
+        assertEquals(8_141_800L, MlBudget.PES2017.read(thirdAgain.bytes)!!.transfer)
+        assertEquals(140_990_900L, MlBudget.PES2017.read(thirdAgain.bytes)!!.salaryCap)
         // The original payload buffer used by the test is never modified.
         val untouched = payload("ML00000000")
         assertEquals(7_615_200L, MlBudget.PES2017.read(untouched)!!.transfer)
