@@ -21,6 +21,13 @@ focus points. `BalFocusTest` always runs on them.
 `Pes2017Test` runs on them. The PES 2017 salary cap is the word at `0x867980`; both Master League
 saves read 117,725,600 there, and `Pes2017Test` writes and re-imports a salary edit on them.
 
+## PES 2018 archive from another Android port build (committed)
+
+`app/src/test/resources/pes18alttag/elmahwos-pes2018-saves.zip` is the supplied archive,
+unmodified (SHA-256 `47885c59226b17b844a3553964677307e198236dce300f841f37f3c94749d6b7`).
+It uses the `content/00000001/<package>/` layout with sibling `.title` files, and all four of
+its `data.bin` files write size tag 10502 instead of 10000. `Pes2018AltTagArchiveTest` runs on it.
+
 ## Private save fixtures (not committed)
 
 The real-save tests read user save data from `fixtures/raw/`. These files are private, are

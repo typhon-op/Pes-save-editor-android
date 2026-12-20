@@ -19,7 +19,9 @@ import com.typhon.peseditor.pes.GameProfile
  * 0x00  u32 LE  save type          0x0A = Master League, 0x0B = Become a Legend, 0x10 = System
  * 0x04  u32 BE  header size        0x00000050
  * 0x08  u32 BE  declared file size (fixed per save type; equals size-0x50 for system data)
- * 0x0C  u32 BE  size tag           10000 (0x2710)
+ * 0x0C  u32 BE  size tag           10000 (0x2710), or 10502 (0x2906) on another PES 2018
+ *                                   Android port build (all four data.bin files of one port
+ *                                   write the same tag; every other header field is equal)
  * 0x20  u32 LE  version marker     25 -> PES 2017, 67/80/81 -> PES 2018
  * 0x30  32 B    opaque integrity block written by the title (never rewritten here)
  * 0x50  ...     team table, 1312-byte records: BE32 id, 46-byte name at +4,
@@ -41,6 +43,16 @@ object NativeFormat {
     const val DECLARED_SIZE_OFFSET = 0x08
     const val SIZE_TAG_OFFSET = 0x0C
     const val SIZE_TAG = 10_000
+
+    /**
+     * Second size tag written by another PES 2018 Android port build (`0x2906`).
+     *
+     * Found on the supplied `elmahwos-pes2018-saves.zip` archive: all four `data.bin` files
+     * (Master League, SYSTEM, EDIT, USERT) carry 10502 here, while the header size (`0x50`),
+     * declared size (`0xF52320` for Master League), version marker (80 / 67) and the internal
+     * tables at `0x50`, `0xC0890` and `0xA3E464` match the already supported PES 2018 port.
+     */
+    const val SIZE_TAG_ALT = 10_502
     const val VERSION_OFFSET = 0x20
     const val INTEGRITY_OFFSET = 0x30
     const val INTEGRITY_SIZE = 32
@@ -132,9 +144,10 @@ object NativeFormat {
                 "header size marker is 0x%08X, expected 0x50".format(readBe32(data, HEADER_TAG_OFFSET))
             )
         }
-        if (readBe32(data, SIZE_TAG_OFFSET) != SIZE_TAG.toLong()) {
+        val sizeTag = readBe32(data, SIZE_TAG_OFFSET)
+        if (sizeTag != SIZE_TAG.toLong() && sizeTag != SIZE_TAG_ALT.toLong()) {
             return NativeProbe.Reject(
-                "size tag is %d, expected 10000".format(readBe32(data, SIZE_TAG_OFFSET))
+                "size tag is %d, expected %d or %d".format(sizeTag, SIZE_TAG, SIZE_TAG_ALT)
             )
         }
         val declared = readBe32(data, DECLARED_SIZE_OFFSET)

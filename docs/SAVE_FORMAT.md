@@ -18,13 +18,18 @@ saves/<PACKAGE>/data.bin      the save payload
 Packages seen: `ML00000000` (Master League), `BL00000000` (Become a Legend) and
 `SYSTEM00000000` (settings). A single `data.bin` can also be opened directly.
 
+Another PES 2018 Android port build writes the same package folders under
+`content/00000001/<PACKAGE>/` and adds a sibling `<PACKAGE>.title` file (UTF-16BE display
+name). That layout is supported: it was already used by the `Two saves .zip` → `Pes 2018.zip`
+archive, and `SaveImporter` recognises every payload by its header, never by its path.
+
 ## Payload header
 
 ```
 0x00  u32 LE  save type          10 = Master League, 11 = Become a Legend, 16 = system
 0x04  u32 BE  header size        0x50
 0x08  u32 BE  declared size
-0x0C  u32 BE  size tag           10000
+0x0C  u32 BE  size tag           10000 (supported port) or 10502 (second PES 2018 port)
 0x20  u32 LE  version marker     67, 80, 81 = PES 2018
 0x30  32 B    opaque block, never rewritten by the editor
 0x50  …       tables
@@ -32,6 +37,16 @@ Packages seen: `ML00000000` (Master League), `BL00000000` (Become a Legend) and
 
 The editor accepts markers 67, 80 and 81 only, and requires the header size, size tag and
 declared size to be plausible before it trusts any table. A PES 2017 marker is refused.
+
+The supplied `elmahwos-pes2018-saves.zip` archive (layout `content/00000001/<PACKAGE>/`,
+package titles in Portuguese, no `profiles.txt` or `.xcontent`) comes from another PES 2018
+Android port build. All four of its `data.bin` files write size tag **10502** (`0x2906`)
+instead of 10000; every other header field matches: header size `0x50`, Master League
+declared size `0xF52320`, version markers 80 (Master League) and 67 (SYSTEM). Its
+`ML00000000/data.bin` holds 566 team records at `0x50`, 601 staff records at `0xC0890`, and
+the budget block below with equal guard words 94/94: transfer 570,946 (57,094,600) and cap
+1,264,107 (126,410,700). The editor therefore accepts size tags 10000 and 10502 only; any
+other value is still rejected. `Pes2018AltTagArchiveTest` covers this archive.
 
 ## Budget block
 

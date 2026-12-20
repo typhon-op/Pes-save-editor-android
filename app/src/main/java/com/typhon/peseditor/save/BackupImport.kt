@@ -81,7 +81,13 @@ class NativePackage(
     /** Payload bytes, read from the source archive when asked and not kept afterwards. */
     val bytes: ByteArray get() = bytesProvider()
 
-    val save: NativeSave get() = saveProvider?.invoke() ?: NativeSave.parse(bytes)
+    // Parsed once and kept, so an edit made through one caller is seen by the next one
+    // (`NativeEditSession`, `NativeWorkspace`) instead of re-parsing the original bytes.
+    private val parsedSave: NativeSave by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        saveProvider?.invoke() ?: NativeSave.parse(bytes)
+    }
+
+    val save: NativeSave get() = parsedSave
 
     fun label(): String = buildString {
         append(header.gameLabel)
@@ -349,7 +355,7 @@ object SaveImporter {
     private const val MAX_TOTAL = 512L * 1024 * 1024
 
     private val METADATA_SUFFIXES = listOf(
-        ".xcontent", ".inf", ".png", ".jpg", ".jpeg", ".txt", ".md", ".json", ".db", ".ini", ".log"
+        ".xcontent", ".title", ".inf", ".png", ".jpg", ".jpeg", ".txt", ".md", ".json", ".db", ".ini", ".log"
     )
 
     fun isZip(bytes: ByteArray): Boolean =
