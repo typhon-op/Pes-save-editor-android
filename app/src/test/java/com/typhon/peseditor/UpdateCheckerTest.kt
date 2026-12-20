@@ -373,4 +373,259 @@ class UpdateCheckerTest {
             UpdateChecker.verifyArtifact(bytes, release.copy(apkSize = null))
         )
     }
+
+    // ------------------------------------------------------------ 0.2 and 0.3 releases
+
+    private val repo = UpdateChecker.REPO_URL
+    private val sha02 = "00bb20f09cb8c2343cdfa8e8da342cfcde88fa6487e76e3290c351446e191594"
+    private val sha03 = "c".repeat(64)
+    private val url02 = "$repo/releases/download/0.2/PES.SAVE.EDITOR.apk"
+    private val url03 = "$repo/releases/download/0.3/PES.SAVE.EDITOR.apk"
+
+    private val meta03 = """
+        {"schema":1,"package":"com.typhon.peseditor","versionCode":13,"versionName":"0.3",
+         "apk":"PES.SAVE.EDITOR.apk","sha256":"$sha03","size":2500000,"unsigned":true}
+    """.trimIndent()
+
+    private val hosted03 = """
+        {"schema":1,"package":"com.typhon.peseditor","versionCode":13,"versionName":"0.3","tag":"0.3",
+         "pageUrl":"$repo/releases/tag/0.3","apk":"PES.SAVE.EDITOR.apk","apkUrl":"$url03",
+         "sha256":"$sha03","size":2500000,"unsigned":true}
+    """.trimIndent()
+
+    private val hosted02 = """
+        {"schema":1,"package":"com.typhon.peseditor","versionCode":12,"versionName":"0.2","tag":"0.2",
+         "pageUrl":"$repo/releases/tag/0.2","apk":"PES.SAVE.EDITOR.apk","apkUrl":"$url02",
+         "sha256":"$sha02","size":2455713,"unsigned":false}
+    """.trimIndent()
+
+    private val api02NoMetadata = """
+        {"tag_name":"0.2","name":"Pes save editor android v0.2",
+         "html_url":"$repo/releases/tag/0.2",
+         "assets":[{"name":"PES.SAVE.EDITOR.apk","size":2455713,"digest":"sha256:$sha02",
+           "browser_download_url":"$url02"}]}
+    """.trimIndent()
+
+    private fun apiWithMetadata(
+        tag: String,
+        versionName: String,
+        apkSize: Long,
+        apkSha: String,
+        metadata: String
+    ): String = """
+        {"tag_name":"$tag","name":"Pes save editor android v$versionName",
+         "html_url":"$repo/releases/tag/$tag",
+         "assets":[
+           {"name":"PES.SAVE.EDITOR.apk","size":$apkSize,"digest":"sha256:$apkSha",
+            "browser_download_url":"$repo/releases/download/$tag/PES.SAVE.EDITOR.apk"},
+           {"name":"RELEASE.json",
+            "browser_download_url":"$repo/releases/download/$tag/RELEASE.json"}
+         ]}
+    """.trimIndent()
+
+    private fun releaseFetcher(
+        api: String?,
+        metadata: String? = null,
+        raw: String? = null,
+        apiCode: Int = if (api == null) 403 else 200
+    ) = UpdateChecker.HttpFetcher { url, _ ->
+        when {
+            url.contains("api.github.com") -> UpdateChecker.HttpAnswer(apiCode, api ?: "")
+            url.endsWith("/RELEASE.json") ->
+                if (metadata != null) UpdateChecker.HttpAnswer(200, metadata) else UpdateChecker.HttpAnswer(404)
+            url == UpdateChecker.RAW_METADATA_URL ->
+                if (raw != null) UpdateChecker.HttpAnswer(200, raw) else UpdateChecker.HttpAnswer(404)
+            else -> UpdateChecker.HttpAnswer(404)
+        }
+    }
+
+    private val api03 = apiWithMetadata("0.3", "0.3", 2500000, sha03, meta03)
+
+    @Test
+    fun `0_2 installed sees 0_3 available with the 0_3 apk selected`() {
+        val result = UpdateChecker.checkWith(releaseFetcher(api03, meta03, hosted03), "0.2", 12)
+        assertTrue("result was $result", result is UpdateChecker.Result.Available)
+        result as UpdateChecker.Result.Available
+        assertEquals(13, result.release.code)
+        assertEquals("0.3", result.release.name)
+        assertEquals(url03, result.release.apkUrl)
+        assertEquals("PES.SAVE.EDITOR.apk", result.release.apkName)
+        assertEquals(sha03, result.release.apkSha256)
+        assertEquals(2500000L, result.release.apkSize)
+        assertNull(result.release.integrityProblem)
+    }
+
+    @Test
+    fun `0_3 installed is up to date`() {
+        val result = UpdateChecker.checkWith(releaseFetcher(api03, meta03, hosted03), "0.3", 13)
+        assertTrue("result was $result", result is UpdateChecker.Result.UpToDate)
+        result as UpdateChecker.Result.UpToDate
+        assertEquals(13, result.release.code)
+        assertEquals("0.3", result.release.name)
+    }
+
+    @Test
+    fun `0_2 installed with release 0_2 is up to date`() {
+        val result = UpdateChecker.checkWith(releaseFetcher(api02NoMetadata, null, hosted02), "0.2", 12)
+        assertTrue("result was $result", result is UpdateChecker.Result.UpToDate)
+        result as UpdateChecker.Result.UpToDate
+        assertEquals(12, result.release.code)
+        assertEquals("0.2", result.release.name)
+        assertNull(result.release.integrityProblem)
+    }
+
+    @Test
+    fun `0_1 installed sees release 0_2 available even without RELEASE json`() {
+        val result = UpdateChecker.checkWith(releaseFetcher(api02NoMetadata, null, hosted02), "0.1", 11)
+        assertTrue("result was $result", result is UpdateChecker.Result.Available)
+        result as UpdateChecker.Result.Available
+        assertEquals(12, result.release.code)
+        assertEquals("0.2", result.release.name)
+        assertEquals(url02, result.release.apkUrl)
+        assertEquals(sha02, result.release.apkSha256)
+        assertEquals(2455713L, result.release.apkSize)
+        assertNull(result.release.integrityProblem)
+    }
+
+    @Test
+    fun `API failure falls back to 0_3 metadata and selects the 0_3 apk`() {
+        val result = UpdateChecker.checkWith(releaseFetcher(null, null, hosted03, apiCode = 403), "0.2", 12)
+        assertTrue("result was $result", result is UpdateChecker.Result.Available)
+        result as UpdateChecker.Result.Available
+        assertEquals(13, result.release.code)
+        assertEquals("0.3", result.release.name)
+        assertEquals(url03, result.release.apkUrl)
+        assertEquals(sha03, result.release.apkSha256)
+        assertEquals(2500000L, result.release.apkSize)
+    }
+
+    @Test
+    fun `API says 0_1 but fallback says 0_3 does not select 0_1`() {
+        val api01NoMeta = apiRelease01
+        val result = UpdateChecker.checkWith(releaseFetcher(api01NoMeta, null, hosted03), "0.2", 12)
+        assertTrue("sources disagree, so the check must fail, was $result", result is UpdateChecker.Result.Failed)
+        result as UpdateChecker.Result.Failed
+        assertTrue(result.reason, result.reason.contains("disagree"))
+        assertTrue(result.reason, result.reason.contains("0.1"))
+        assertTrue(result.reason, result.reason.contains("0.3"))
+        assertFalse("stale 0.1 must not be up to date", result is UpdateChecker.Result.UpToDate)
+
+        val meta01 = "{\"versionCode\":11,\"versionName\":\"0.1\",\"apk\":\"PES.SAVE.EDITOR.apk\"," +
+            "\"sha256\":\"${"a".repeat(64)}\",\"size\":123}"
+        val api01WithMeta = apiWithMetadata("0.1", "0.1", 123, "a".repeat(64), meta01)
+        val withMeta = UpdateChecker.checkWith(releaseFetcher(api01WithMeta, meta01, hosted03), "0.2", 12)
+        assertTrue("sources disagree, was $withMeta", withMeta is UpdateChecker.Result.Failed)
+        withMeta as UpdateChecker.Result.Failed
+        assertTrue(withMeta.reason, withMeta.reason.contains("0.1"))
+        assertTrue(withMeta.reason, withMeta.reason.contains("0.3"))
+    }
+
+    @Test
+    fun `stale 0_1 hosted metadata does not hide release 0_2`() {
+        val staleHosted01 = hosted12
+            .replace("\"versionCode\":12", "\"versionCode\":11")
+            .replace("\"versionName\":\"0.2\"", "\"versionName\":\"0.1\"")
+            .replace("\"tag\":\"0.2\"", "\"tag\":\"0.1\"")
+            .replace("releases/tag/0.2", "releases/tag/0.1")
+            .replace("releases/download/0.2", "releases/download/0.1")
+        val result = UpdateChecker.checkWith(releaseFetcher(api02NoMetadata, null, staleHosted01), "0.2", 12)
+        assertTrue("stale 0.1 must not give up to date, was $result", result is UpdateChecker.Result.Failed)
+        result as UpdateChecker.Result.Failed
+        assertTrue(result.reason, result.reason.contains("0.2"))
+        assertTrue(result.reason, result.reason.contains("0.1"))
+    }
+
+    @Test
+    fun `hosted metadata pointing at an older release apk is not offered as a direct download`() {
+        val staleLink = hosted03.replace(url03, url02)
+        val result = UpdateChecker.checkWith(releaseFetcher(null, null, staleLink, apiCode = 403), "0.2", 12)
+        assertTrue("result was $result", result is UpdateChecker.Result.Available)
+        result as UpdateChecker.Result.Available
+        assertNull("the old release apk must not be offered", result.release.apkUrl)
+        assertNotNull(result.release.integrityProblem)
+    }
+
+    @Test
+    fun `invalid SHA-256 or file size is not marked verified`() {
+        // Fallback metadata with a malformed hash.
+        val badHash = hosted03.replace(sha03, "not-a-hash")
+        val noHash = UpdateChecker.checkWith(releaseFetcher(null, null, badHash, apiCode = 403), "0.2", 12)
+        assertTrue("result was $noHash", noHash is UpdateChecker.Result.Available)
+        noHash as UpdateChecker.Result.Available
+        assertNull(noHash.release.apkUrl)
+        assertNotNull(noHash.release.integrityProblem)
+        assertNotNull(
+            "missing hash must not verify",
+            UpdateChecker.verifyArtifact(ByteArray(10), noHash.release)
+        )
+
+        // API metadata hash differs from the GitHub asset digest.
+        val differentDigest = apiWithMetadata("0.3", "0.3", 2500000, "d".repeat(64), meta03)
+        val hashMismatch = UpdateChecker.classifyWithMetadata(differentDigest, meta03, "0.2", 12)
+        assertTrue("result was $hashMismatch", hashMismatch is UpdateChecker.Result.Available)
+        hashMismatch as UpdateChecker.Result.Available
+        assertNull(hashMismatch.release.apkUrl)
+        assertTrue(hashMismatch.release.integrityProblem?.contains("SHA-256") == true)
+
+        // API metadata size differs from the GitHub asset size.
+        val differentSize = apiWithMetadata("0.3", "0.3", 2600000, sha03, meta03)
+        val sizeMismatch = UpdateChecker.classifyWithMetadata(differentSize, meta03, "0.2", 12)
+        assertTrue("result was $sizeMismatch", sizeMismatch is UpdateChecker.Result.Available)
+        sizeMismatch as UpdateChecker.Result.Available
+        assertNull(sizeMismatch.release.apkUrl)
+        assertTrue(sizeMismatch.release.integrityProblem?.contains("size") == true)
+
+        // Hosted metadata against a GitHub asset with a different digest: the hosted hash
+        // agrees with RELEASE.json but not with the GitHub asset, so no direct APK is offered.
+        val hostedDigestMismatch = UpdateChecker.checkWith(
+            releaseFetcher(differentDigest, meta03, hosted03), "0.2", 12
+        )
+        assertTrue("result was $hostedDigestMismatch", hostedDigestMismatch is UpdateChecker.Result.Available)
+        hostedDigestMismatch as UpdateChecker.Result.Available
+        assertNull(hostedDigestMismatch.release.apkUrl)
+        assertNotNull(hostedDigestMismatch.release.integrityProblem)
+
+        // Hosted metadata hash differs from the GitHub RELEASE.json hash: sources disagree.
+        val hostedBadHash = hosted03.replace(sha03, "e".repeat(64))
+        val sourcesDisagree = UpdateChecker.checkWith(
+            releaseFetcher(api03, meta03, hostedBadHash), "0.2", 12
+        )
+        assertTrue("result was $sourcesDisagree", sourcesDisagree is UpdateChecker.Result.Failed)
+    }
+
+    @Test
+    fun `release tags with a leading v are compared numerically`() {
+        val newer = """
+            {"tag_name":"v0.3","name":"Pes save editor android v0.3",
+             "html_url":"$repo/releases/tag/v0.3","assets":[]}
+        """.trimIndent()
+        val available = UpdateChecker.classify(newer, "0.2", 12)
+        assertTrue("v0.3 must be newer than 0.2, was $available", available is UpdateChecker.Result.Available)
+        available as UpdateChecker.Result.Available
+        assertEquals("v0.3", available.release.name)
+
+        val same = newer.replace("v0.3", "V0.2")
+        val up = UpdateChecker.classify(same, "0.2", 12)
+        assertTrue("V0.2 must match installed 0.2, was $up", up is UpdateChecker.Result.UpToDate)
+
+        val uiFlavor = UpdateChecker.classify(newer, "0.2-UI02", 12)
+        assertTrue("v0.3 must be newer than 0.2-UI02, was $uiFlavor", uiFlavor is UpdateChecker.Result.Available)
+    }
+
+    @Test
+    fun `repository release metadata targets 0_3 and is internally consistent`() {
+        val file = listOf(
+            java.io.File("../release/latest.json"),
+            java.io.File("../../release/latest.json")
+        ).firstOrNull { it.isFile }
+        assertNotNull("release/latest.json was not found", file)
+        val text = file!!.readText()
+        assertEquals(13, UpdateChecker.parseCode(text))
+        assertEquals("0.3", UpdateChecker.parseName(text))
+        assertNotNull(UpdateChecker.parseSha256(text))
+        assertNotNull(UpdateChecker.parseSize(text))
+        assertTrue(text, text.contains("\"tag\": \"0.3\"") || text.contains("\"tag\":\"0.3\""))
+        assertTrue(text, text.contains("/releases/download/0.3/"))
+        assertFalse("obsolete 0.1 fallback must be gone", text.contains("releases/tag/0.1"))
+    }
 }

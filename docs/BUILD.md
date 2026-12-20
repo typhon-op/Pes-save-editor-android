@@ -31,7 +31,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties      # if not already present
 | Field | Value |
 | --- | --- |
 | Application ID | `com.typhon.peseditor` (debug suffix `.debug`) |
-| Version | `0.1`, versionCode `9` |
+| Version | `0.3`, versionCode `13` |
 | App label | `Pes save editor` (`values/strings.xml`, the only locale) |
 | minSdk | 29 (Android 10) |
 | targetSdk / compileSdk | 34 |

@@ -976,20 +976,45 @@ private fun VariantOverlays(
     }
     if (state.updateDialog) {
         val result = state.updateResult
+        val release = when (result) {
+            is UpdateChecker.Result.Available -> result.release
+            is UpdateChecker.Result.UpToDate -> result.release
+            else -> null
+        }
         AlertDialog(
             onDismissRequest = { state.updateDialog = false },
             title = { Text(tr("Check for updates"), color = pal.text) },
             text = {
                 val text = when (result) {
                     null -> "No answer from GitHub."
-                    is UpdateChecker.Result.Available -> "An update is available. GitHub release ${result.release.name}. This app is ${result.installed}."
+                    is UpdateChecker.Result.Available ->
+                        "An update is available. GitHub release ${result.release.name}. This app is ${result.installed}." +
+                            (result.release.integrityProblem?.let {
+                                " The APK file cannot be verified: $it Open the release page."
+                            } ?: "")
                     is UpdateChecker.Result.UpToDate -> "You are up to date. GitHub release ${result.release.name}. This app is ${result.installed}."
                     is UpdateChecker.Result.NoRelease -> "GitHub has no published release yet. This app is ${result.installed}."
                     is UpdateChecker.Result.Failed -> "The update check failed: ${result.reason} This app is ${result.installed}."
                 }
                 Text(text, color = pal.textMuted)
             },
-            confirmButton = { TextButton(onClick = { state.updateDialog = false }) { Text(tr("CLOSE"), color = pal.textMuted) } },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (release?.apkUrl != null) {
+                        TextButton(onClick = {
+                            state.updateDialog = false
+                            onOpenUrl(release.apkUrl)
+                        }) { Text(tr("GET APK"), color = pal.accent) }
+                    }
+                    if (release != null) {
+                        TextButton(onClick = {
+                            state.updateDialog = false
+                            onOpenUrl(release.pageUrl)
+                        }) { Text(tr("RELEASE PAGE"), color = pal.accent) }
+                    }
+                    TextButton(onClick = { state.updateDialog = false }) { Text(tr("CLOSE"), color = pal.textMuted) }
+                }
+            },
             containerColor = pal.panel
         )
     }
